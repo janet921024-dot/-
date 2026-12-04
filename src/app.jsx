@@ -83,6 +83,311 @@ const BadmintonIcon = ({ className }) => (
   </svg>
 );
 
+// ===================== 財務報表（只讀取預約資料，不會修改） =====================
+// 系統只記錄客人自己預約時的訂金（每場地每小時 NT$100）；週期預約、暢打與現場收費沒有記錄在系統裡，
+// 所以報表只算「訂金」與「場時」（場地 × 小時），不推估其他收入。
+const DEPOSIT_PER_COURT_HOUR = 100;
+const FINANCE_CATEGORIES = [
+  // 顏色依序通過色盲與深藍背景對比檢查（dataviz validate_palette.js，dark、surface #172554）
+  { key: 'walkin', label: '臨打', color: '#338ced' },
+  { key: 'bulk', label: '週期', color: '#e76624' },
+  { key: 'internal', label: '後台單次', color: '#00a888' },
+  { key: 'coach', label: '教練', color: '#d28e05' },
+];
+// 熱度圖：深色＝少、淺色＝多（同一個藍色，深→淺）
+const HEAT_STEPS = ['#0e3d7e', '#1757ac', '#2370cd', '#338ced', '#6aabf1', '#9dc8f7'];
+const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+
+const pad2 = (n) => String(n).padStart(2, '0');
+const courtHours = (b) => b.times.length * b.court.length;
+const money = (n) => `NT$ ${n.toLocaleString('zh-TW')}`;
+
+// 刻度：讓最上面的格線是好讀的整數
+const niceMax = (v) => {
+  if (v <= 4) return 4;
+  const step = Math.pow(10, Math.floor(Math.log10(v)));
+  const m = [1, 2, 2.5, 5, 10].find(f => f * step >= v / 4) * step;
+  return Math.ceil(v / m) * m;
+};
+
+function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpenPlayTimes, todayString }) {
+  const [mode, setMode] = useState('month'); // 'month' 單月、'year' 全年
+  const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() + 1 }; });
+  const [hover, setHover] = useState(null);
+
+  const prefix = mode === 'month' ? `${cursor.y}-${pad2(cursor.m)}` : `${cursor.y}`;
+  const periodLabel = mode === 'month' ? `${cursor.y} 年 ${cursor.m} 月` : `${cursor.y} 年`;
+  const step = (dir) => setCursor(c => {
+    if (mode === 'year') return { ...c, y: c.y + dir };
+    const m = c.m + dir;
+    return m < 1 ? { y: c.y - 1, m: 12 } : m > 12 ? { y: c.y + 1, m: 1 } : { ...c, m };
+  });
+
+  // 與客人名單相同的分類：被標記為教練 > 週期 > 有手機號碼的臨打 > 後台建立
+  const categoryOf = (b) => {
+    const phoneOk = /^09\d{8}$/.test(b.userPhone || '');
+    const key = b.isBulk ? `bulk:${b.name.trim()}` : phoneOk ? b.userPhone : `name:${b.name.trim()}`;
+    if (customerCategories[key] === 'coach') return 'coach';
+    return b.isBulk ? 'bulk' : phoneOk ? 'walkin' : 'internal';
+  };
+
+  const inPeriod = bookings.filter(b => b.date.startsWith(prefix));
+
+  // 每一天（或每個月）的格子
+  const buckets = [];
+  if (mode === 'month') {
+    const days = new Date(cursor.y, cursor.m, 0).getDate();
+    for (let d = 1; d <= days; d++) buckets.push({ id: `${prefix}-${pad2(d)}`, label: String(d) });
+  } else {
+    for (let m = 1; m <= 12; m++) buckets.push({ id: `${cursor.y}-${pad2(m)}`, label: `${m}月` });
+  }
+  const bucketOf = (date) => (mode === 'month' ? date : date.slice(0, 7));
+  const series = Object.fromEntries(buckets.map(x => [x.id, Object.fromEntries(FINANCE_CATEGORIES.map(c => [c.key, 0]))]));
+
+  let hours = 0, depositConfirmed = 0, depositPending = 0, pastCount = 0, noShows = 0;
+  const byCategory = Object.fromEntries(FINANCE_CATEGORIES.map(c => [c.key, 0]));
+  const heat = WEEKDAYS.map(() => ({}));
+  const people = {};
+  inPeriod.forEach(b => {
+    const h = courtHours(b);
+    const cat = categoryOf(b);
+    hours += h;
+    byCategory[cat] += h;
+    if (series[bucketOf(b.date)]) series[bucketOf(b.date)][cat] += h;
+    if (b.transferCode) {
+      if (b.isConfirmed) depositConfirmed += h * DEPOSIT_PER_COURT_HOUR;
+      else depositPending += h * DEPOSIT_PER_COURT_HOUR;
+    }
+    if (b.date < todayString) { pastCount += 1; if (b.noShow) noShows += 1; }
+    const wd = new Date(b.date).getDay();
+    b.times.forEach(t => { heat[wd][t] = (heat[wd][t] || 0) + b.court.length; });
+    const who = b.isBulk ? `週期：${b.name.trim()}` : b.name.trim();
+    if (!people[who]) people[who] = { name: who, cat, hours: 0, deposit: 0, count: 0 };
+    people[who].hours += h;
+    people[who].count += 1;
+    if (b.transferCode && b.isConfirmed) people[who].deposit += h * DEPOSIT_PER_COURT_HOUR;
+  });
+
+  // 可預約的場時：營業時數 × 4 個場地，扣掉保留給暢打的場時
+  let capacity = 0;
+  const dayCursor = new Date(mode === 'month' ? cursor.y : cursor.y, mode === 'month' ? cursor.m - 1 : 0, 1);
+  while (dayCursor.getFullYear() === cursor.y && (mode === 'year' || dayCursor.getMonth() === cursor.m - 1)) {
+    const ds = `${dayCursor.getFullYear()}-${pad2(dayCursor.getMonth() + 1)}-${pad2(dayCursor.getDate())}`;
+    const wd = dayCursor.getDay();
+    const open = (wd === 0 || wd === 6 ? 15 : 13) * 4;
+    capacity += open - getOpenPlayTimes(ds).length * getOpenPlayCourts(ds).length;
+    dayCursor.setDate(dayCursor.getDate() + 1);
+  }
+  const utilization = capacity > 0 ? Math.round((hours / capacity) * 1000) / 10 : 0;
+
+  // ---- 長條圖幾何 ----
+  const W = 720, H = 240, L = 40, R = 8, T = 12, B = 28;
+  const totals = buckets.map(x => FINANCE_CATEGORIES.reduce((s, c) => s + series[x.id][c.key], 0));
+  const yMax = niceMax(Math.max(1, ...totals));
+  const slot = (W - L - R) / buckets.length;
+  const barW = Math.max(4, Math.min(28, slot * 0.6));
+  const y = (v) => T + (H - T - B) * (1 - v / yMax);
+  const ticks = [0, yMax / 4, yMax / 2, (3 * yMax) / 4, yMax];
+  const labelEvery = mode === 'month' ? (buckets.length > 20 ? 5 : 1) : 1;
+  const roundedTop = (x, yTop, w, h, r) => {
+    const rr = Math.min(r, w / 2, h);
+    return `M${x},${yTop + h}V${yTop + rr}Q${x},${yTop} ${x + rr},${yTop}H${x + w - rr}Q${x + w},${yTop} ${x + w},${yTop + rr}V${yTop + h}Z`;
+  };
+
+  const heatMax = Math.max(0, ...heat.flatMap(row => Object.values(row)));
+  const hoursList = [];
+  for (let h = 7; h <= 21; h++) hoursList.push(`${pad2(h)}:00`);
+  const heatColor = (v) => (v ? HEAT_STEPS[Math.min(HEAT_STEPS.length - 1, Math.floor((v / heatMax) * HEAT_STEPS.length))] : 'transparent');
+  const topPeople = Object.values(people).sort((a, b) => b.hours - a.hours).slice(0, 10);
+
+  const exportCsv = () => {
+    const rows = [['日期', '星期', '時段', '場地', '類型', '預約人', '電話', '匯款後五碼', '場時', '訂金', '狀態', '爽約']];
+    [...inPeriod].sort((a, b) => a.date.localeCompare(b.date) || a.times[0].localeCompare(b.times[0])).forEach(b => {
+      const h = courtHours(b);
+      rows.push([b.date, WEEKDAYS[new Date(b.date).getDay()], b.times.join(' '), b.court.join(' '),
+        FINANCE_CATEGORIES.find(c => c.key === categoryOf(b)).label, b.name, b.userPhone || '', b.transferCode || '',
+        h, b.transferCode ? h * DEPOSIT_PER_COURT_HOUR : 0, b.isConfirmed ? '已確認' : '待確認', b.noShow ? '是' : '']);
+    });
+    const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `champion-booking-report_${prefix}.csv`; // 英文檔名：部分瀏覽器不支援中文下載檔名
+    document.body.appendChild(a); // 有些瀏覽器要放進頁面才會套用檔名
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const tiles = [
+    { label: '已確認訂金', value: money(depositConfirmed), note: `待確認 ${money(depositPending)}` },
+    { label: '預約場時', value: `${hours} 小時`, note: `${inPeriod.length} 筆預約` },
+    { label: '場地使用率', value: `${utilization}%`, note: `可預約 ${capacity} 場時（已扣暢打）` },
+    { label: '爽約', value: `${noShows} 筆`, note: pastCount ? `已過去 ${pastCount} 筆中 ${Math.round((noShows / pastCount) * 100)}%` : '尚無已過去的預約' },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div className="bg-blue-950 rounded-2xl border border-blue-800 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <button onClick={() => step(-1)} aria-label="上一期" className="p-2 bg-blue-900 hover:bg-yellow-500 hover:text-blue-950 text-blue-300 rounded-lg transition-colors"><i className="fas fa-chevron-left text-[16px]"></i></button>
+          <h3 className="text-lg font-bold text-white min-w-[8.5rem] text-center tabular-nums">{periodLabel}</h3>
+          <button onClick={() => step(1)} aria-label="下一期" className="p-2 bg-blue-900 hover:bg-yellow-500 hover:text-blue-950 text-blue-300 rounded-lg transition-colors"><i className="fas fa-chevron-right text-[16px]"></i></button>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="flex bg-blue-900 rounded-lg p-1 border border-blue-700" role="radiogroup" aria-label="期間">
+            {[['month', '單月'], ['year', '全年']].map(([k, label]) => (
+              <button key={k} role="radio" aria-checked={mode === k} onClick={() => setMode(k)} className={`px-3 py-1.5 rounded-md text-sm font-bold transition-colors ${mode === k ? 'bg-yellow-500 text-blue-950' : 'text-blue-300 hover:text-white'}`}>{label}</button>
+            ))}
+          </div>
+          <button onClick={exportCsv} disabled={inPeriod.length === 0} className="px-3 py-2 rounded-lg text-sm font-bold bg-blue-800 text-blue-100 border border-blue-600 hover:bg-blue-700 disabled:opacity-40 whitespace-nowrap"><i className="fas fa-download mr-1 text-[14px]"></i> 匯出 CSV</button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {tiles.map(t => (
+          <div key={t.label} className="bg-blue-950 rounded-2xl border border-blue-800 p-4">
+            <p className="text-xs font-bold text-blue-300 tracking-wide">{t.label}</p>
+            <p className="text-2xl font-extrabold text-white mt-1 tabular-nums">{t.value}</p>
+            <p className="text-xs text-blue-400 mt-1">{t.note}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="bg-blue-950 rounded-2xl border border-blue-800 p-4 sm:p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+          <h4 className="text-white font-bold">{mode === 'month' ? '每日預約場時' : '每月預約場時'}</h4>
+          <div className="flex flex-wrap gap-x-4 gap-y-1" aria-label="圖例">
+            {FINANCE_CATEGORIES.map(c => (
+              <span key={c.key} className="flex items-center gap-1.5 text-xs text-blue-100">
+                <span className="w-3 h-3 rounded-sm" style={{ background: c.color }}></span>{c.label} <span className="text-blue-400 tabular-nums">{byCategory[c.key]}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+        {/* 手機上維持可讀的大小，圖表在自己的框裡左右滑動 */}
+        <div className="overflow-x-auto custom-scrollbar">
+        <div className="relative min-w-[600px]" onMouseLeave={() => setHover(null)}>
+          <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label={`${periodLabel}預約場時長條圖，共 ${hours} 小時`}>
+            {ticks.map(v => (
+              <g key={v}>
+                <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="rgba(147,197,253,0.14)" strokeWidth="1" />
+                <text x={L - 6} y={y(v) + 4} textAnchor="end" fontSize="11" fill="#93c5fd" className="tabular-nums">{Number.isInteger(v) ? v : v.toFixed(1)}</text>
+              </g>
+            ))}
+            {buckets.map((bk, i) => {
+              const x = L + slot * i + (slot - barW) / 2;
+              let acc = 0;
+              const segs = FINANCE_CATEGORIES.filter(c => series[bk.id][c.key] > 0);
+              return (
+                <g key={bk.id}>
+                  {segs.map((c, si) => {
+                    const v = series[bk.id][c.key];
+                    const yTop = y(acc + v);
+                    const h = y(acc) - y(acc + v);
+                    acc += v;
+                    const gap = si < segs.length - 1 ? 2 : 0; // 堆疊段之間留 2px 縫
+                    const isTop = si === segs.length - 1;
+                    return isTop
+                      ? <path key={c.key} d={roundedTop(x, yTop, barW, Math.max(0, h), 4)} fill={c.color} />
+                      : <rect key={c.key} x={x} y={yTop + gap} width={barW} height={Math.max(0, h - gap)} fill={c.color} />;
+                  })}
+                  {(i % labelEvery === 0 || mode === 'year') && (
+                    <text x={L + slot * i + slot / 2} y={H - 10} textAnchor="middle" fontSize="11" fill="#93c5fd">{bk.label}</text>
+                  )}
+                  <rect x={L + slot * i} y={T} width={slot} height={H - T - B} fill="transparent"
+                    onMouseEnter={() => setHover({ i, bk })} onFocus={() => setHover({ i, bk })} onClick={() => setHover({ i, bk })} tabIndex={0}
+                    aria-label={`${bk.id}：${totals[i]} 場時`} />
+                </g>
+              );
+            })}
+            {hover && <line x1={L + slot * hover.i + slot / 2} x2={L + slot * hover.i + slot / 2} y1={T} y2={H - B} stroke="rgba(250,204,21,0.5)" strokeWidth="1" strokeDasharray="3 3" pointerEvents="none" />}
+          </svg>
+          {hover && (
+            <div className="absolute top-0 pointer-events-none bg-blue-900 border border-blue-600 rounded-lg px-3 py-2 text-xs text-blue-100 shadow-xl"
+              style={{ left: `${Math.min(70, Math.max(0, ((L + slot * hover.i) / W) * 100))}%` }}>
+              <p className="font-bold text-white mb-1">{mode === 'month' ? hover.bk.id : `${cursor.y} 年 ${hover.bk.label}`}：{totals[hover.i]} 場時</p>
+              {FINANCE_CATEGORIES.map(c => (
+                <p key={c.key} className="flex items-center gap-1.5 tabular-nums">
+                  <span className="w-2 h-2 rounded-sm" style={{ background: c.color }}></span>{c.label} {series[hover.bk.id][c.key]}
+                </p>
+              ))}
+            </div>
+          )}
+        </div>
+        </div>
+        {hours === 0 && <p className="text-center text-blue-400 text-sm mt-2">這段期間沒有預約。</p>}
+        <details className="mt-3">
+          <summary className="text-xs text-blue-300 cursor-pointer select-none">以表格查看</summary>
+          <div className="overflow-x-auto mt-2">
+            <table className="w-full text-xs text-blue-100 tabular-nums min-w-[420px]">
+              <thead><tr className="text-blue-300 text-left"><th className="py-1 pr-3">{mode === 'month' ? '日期' : '月份'}</th>{FINANCE_CATEGORIES.map(c => <th key={c.key} className="py-1 pr-3 text-right">{c.label}</th>)}<th className="py-1 text-right">合計</th></tr></thead>
+              <tbody>
+                {buckets.map((bk, i) => totals[i] > 0 && (
+                  <tr key={bk.id} className="border-t border-blue-800/60"><td className="py-1 pr-3">{mode === 'month' ? bk.id.slice(5) : bk.label}</td>{FINANCE_CATEGORIES.map(c => <td key={c.key} className="py-1 pr-3 text-right">{series[bk.id][c.key]}</td>)}<td className="py-1 text-right font-bold">{totals[i]}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <div className="bg-blue-950 rounded-2xl border border-blue-800 p-4 sm:p-5 min-w-0">
+          <h4 className="text-white font-bold mb-1">尖峰時段</h4>
+          <p className="text-xs text-blue-400 mb-3">每格是該星期幾、該時段的預約場時合計，顏色越亮越熱門。</p>
+          <div className="overflow-x-auto">
+            <table className="text-[10px] text-blue-300 tabular-nums border-separate" style={{ borderSpacing: 2 }}>
+              <thead><tr><th></th>{hoursList.map(h => <th key={h} className="font-normal px-0.5">{parseInt(h, 10)}</th>)}</tr></thead>
+              <tbody>
+                {[1, 2, 3, 4, 5, 6, 0].map(wd => (
+                  <tr key={wd}>
+                    <th className="font-normal pr-1 text-right whitespace-nowrap">週{WEEKDAYS[wd]}</th>
+                    {hoursList.map(h => {
+                      const v = heat[wd][h] || 0;
+                      return <td key={h} title={`週${WEEKDAYS[wd]} ${h}：${v} 場時`} className="w-6 h-6 rounded" style={{ background: heatColor(v), outline: v ? 'none' : '1px solid rgba(147,197,253,0.12)', outlineOffset: -1 }}></td>;
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="bg-blue-950 rounded-2xl border border-blue-800 p-4 sm:p-5 min-w-0">
+          <h4 className="text-white font-bold mb-3">預約最多的前 10 名</h4>
+          {topPeople.length === 0 ? <p className="text-sm text-blue-400">這段期間沒有預約。</p> : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-blue-100 tabular-nums">
+                <thead><tr className="text-blue-300 text-xs text-left"><th className="py-1 pr-2">名稱</th><th className="py-1 pr-2">類型</th><th className="py-1 pr-2 text-right">次數</th><th className="py-1 pr-2 text-right">場時</th><th className="py-1 text-right">已確認訂金</th></tr></thead>
+                <tbody>
+                  {topPeople.map(p => {
+                    const c = FINANCE_CATEGORIES.find(x => x.key === p.cat);
+                    return (
+                      <tr key={p.name} className="border-t border-blue-800/60">
+                        <td className="py-1.5 pr-2 text-white break-all">{p.name}</td>
+                        <td className="py-1.5 pr-2 whitespace-nowrap"><span className="inline-block w-2 h-2 rounded-sm mr-1.5" style={{ background: c.color }}></span>{c.label}</td>
+                        <td className="py-1.5 pr-2 text-right">{p.count}</td>
+                        <td className="py-1.5 pr-2 text-right">{p.hours}</td>
+                        <td className="py-1.5 text-right">{p.deposit ? money(p.deposit) : '—'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <p className="text-xs text-blue-400 leading-relaxed">
+        說明：「訂金」只計算客人自己線上預約、有填匯款後五碼的預約（每場地每小時 NT$100）。週期預約、暢打、現場收費與尾款沒有記錄在系統裡，不在報表中。
+        「場地使用率」＝預約場時 ÷ 可預約場時（營業時間 × 4 個場地，扣掉保留給暢打的時段），單月報表包含本月還沒到的日期。報表只讀取資料，不會修改任何預約。
+      </p>
+    </div>
+  );
+}
+
 function App() {
   const [view, setView] = useState(!IS_ADMIN_PAGE ? 'booking' : OPENED_FROM_RESET_LINK ? 'reset-password' : 'admin-login'); // 'booking', 'done', 'schedule', 'lookup', 'admin-login', 'admin-panel', 'reset-password'
 
@@ -1198,6 +1503,11 @@ function App() {
                   <i className="fas fa-users text-[16px] mr-2"></i> 客人名單
                 </button>
                 {currentAdmin?.role === 'main' && (
+                  <button onClick={() => setAdminTab('finance')} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'finance' ? 'bg-yellow-500 text-blue-950 shadow' : 'text-blue-300 hover:text-white'}`}>
+                    <i className="fas fa-chart-bar text-[16px] mr-2"></i> 財務報表
+                  </button>
+                )}
+                {currentAdmin?.role === 'main' && (
                   <button onClick={() => { setAdminTab('openplay'); setEditingOpCourts(getOpenPlayCourts(opManageDate)); }} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'openplay' ? 'bg-yellow-500 text-blue-950 shadow' : 'text-blue-300 hover:text-white'}`}>
                     <BadmintonIcon className="text-[16px] mr-2" /> 暢打管理
                   </button>
@@ -1210,7 +1520,7 @@ function App() {
                 )}
               </div>
 
-              {currentAdmin?.role === 'main' && adminTab !== 'settings' && adminTab !== 'openplay' && adminTab !== 'customers' && (
+              {currentAdmin?.role === 'main' && adminTab !== 'settings' && adminTab !== 'openplay' && adminTab !== 'customers' && adminTab !== 'finance' && (
                 <button onClick={() => { setBulkConflicts([]); setShowBulkModal(true); }} className="flex-1 sm:flex-none flex items-center justify-center px-4 py-2.5 bg-yellow-500 text-blue-950 font-bold rounded-lg hover:bg-yellow-400 transition-colors shadow-lg">
                   <i className="fas fa-plus-circle text-[18px] mr-1"></i> 新增預約
                 </button>
@@ -1331,6 +1641,11 @@ function App() {
                 </table>
               </div>
             </div>
+          )}
+
+          {/* 後台 - 財務報表（僅主管理員；只讀取資料） */}
+          {adminTab === 'finance' && currentAdmin?.role === 'main' && (
+            <FinanceReport bookings={bookings} customerCategories={customerCategories} getOpenPlayCourts={getOpenPlayCourts} getOpenPlayTimes={getOpenPlayTimes} todayString={todayString} />
           )}
 
           {/* 後台 - 客人名單 */}
