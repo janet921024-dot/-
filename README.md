@@ -29,3 +29,4 @@ npm run build
 7. `supabase/007_customer_categories.sql`：客人名單「教練」分類
 8. `supabase/008_open_play_weekday_courts.sql`：平日預設暢打場地改為第 2、3 場
 9. `supabase/009_daily_income.sql`：財務報表的每日暢打人數、費用與羽球用品銷售登記
+10. `supabase/010_income_categories.sql`：暢打分學生、成人，羽球用品分球鞋、穿線、球拍、羽毛球、其他
