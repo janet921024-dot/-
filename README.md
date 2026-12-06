@@ -28,3 +28,4 @@ npm run build
 6. `supabase/006_rate_limits.sql`：防止濫用，同一個 IP 每小時最多成功預約 15 次、查詢 30 次
 7. `supabase/007_customer_categories.sql`：客人名單「教練」分類
 8. `supabase/008_open_play_weekday_courts.sql`：平日預設暢打場地改為第 2、3 場
+9. `supabase/009_daily_income.sql`：財務報表的每日暢打人數、費用與羽球用品銷售登記
