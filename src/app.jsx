@@ -48,6 +48,10 @@ const errorText = (error) => {
   return code ? ERROR_MESSAGES[code] : '連線發生問題，請稍後再試。';
 };
 
+// 球館地址（首頁與頁尾顯示，點了開 Google 地圖）
+const SHOP_ADDRESS = '412臺中市大里區永隆里大明路407號';
+const MAP_URL = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(SHOP_ADDRESS)}`;
+
 // 店家資訊預設值；資料庫讀到後以資料庫為準（主管理員可在後台「設定」修改）
 const DEFAULT_SHOP = { bankCode: '808', bankName: '玉山銀行', accountNumber: '0521979250523', contactPhone: '04-2407-0766' };
 const shopFromRow = (r) => ({ bankCode: r.bank_code, bankName: r.bank_name, accountNumber: r.account_number, contactPhone: r.contact_phone });
@@ -1725,7 +1729,7 @@ function App() {
         預約問題、改期或取消請來電：
         <a href={`tel:${shop.contactPhone.replace(/[^0-9+]/g, '')}`} className="text-yellow-400 font-bold underline underline-offset-2 whitespace-nowrap">{shop.contactPhone}</a>
       </p>
-      <p className="text-xs text-blue-400">冠軍羽球館（國光店）</p>
+      <p className="text-xs text-blue-400">冠軍羽球館（國光店）· <a href={MAP_URL} target="_blank" rel="noopener" className="underline underline-offset-2 hover:text-yellow-400">{SHOP_ADDRESS}</a></p>
     </footer>
   );
 
@@ -2803,6 +2807,25 @@ function App() {
               <button type="button" onClick={() => setView('schedule')} className="w-full flex items-center justify-center gap-2 py-3 rounded-xl border border-blue-600 text-blue-100 font-bold hover:bg-blue-800 transition-colors">
                 <i className="fas fa-calendar-alt text-[16px]"></i> 先看一週場地狀況
               </button>
+
+              {/* 首頁：暢打資訊與地址 */}
+              <div className="bg-blue-900/40 rounded-xl border border-blue-700/50 p-4 space-y-3 text-sm text-blue-100">
+                <div>
+                  <h4 className="font-bold text-white flex items-center mb-1.5"><BadmintonIcon className="text-[16px] text-yellow-500 mr-2" /> 暢打資訊</h4>
+                  <ul className="space-y-1 leading-relaxed">
+                    <li>• 平日（週一～週五）：<b className="text-white">12:00～17:00</b></li>
+                    <li>• 假日（週六、週日）：<b className="text-white">18:00～22:00</b></li>
+                    <li>• 費用：學生 <b className="text-white">NT$130</b>、成人 <b className="text-white">NT$160</b></li>
+                    <li>• 直接到現場報到付費，不用線上預約</li>
+                  </ul>
+                  <p className="text-xs text-blue-400 mt-1.5">暢打場地偶爾會因活動調整，當天狀況請看「場地狀況」中標示「暢打」的時段。</p>
+                </div>
+                <div className="border-t border-blue-800/60 pt-3">
+                  <h4 className="font-bold text-white flex items-center mb-1.5"><i className="fas fa-location-dot text-yellow-500 mr-2 text-[16px]"></i> 球館地址</h4>
+                  <a href={MAP_URL} target="_blank" rel="noopener" className="text-white underline underline-offset-2 hover:text-yellow-400 break-all">{SHOP_ADDRESS}</a>
+                  <span className="text-xs text-blue-400 ml-2 whitespace-nowrap">（點地址開啟地圖）</span>
+                </div>
+              </div>
             </div>
           )}
 
