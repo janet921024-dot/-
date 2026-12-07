@@ -36,7 +36,7 @@ const { code } = transformSync(readFileSync('src/app.jsx', 'utf8'), {
 });
 writeFileSync('assets/app.js', code);
 
-execFileSync('npx', ['tailwindcss', '-i', 'src/tailwind.css', '--content', 'src/**/*.{jsx,html}', '-o', 'assets/app.css', '--minify'], { stdio: 'inherit' });
+execFileSync('npx', ['tailwindcss', '-i', 'src/tailwind.css', '--content', 'src/**/*.{jsx,html}', '-c', 'tailwind.config.cjs', '-o', 'assets/app.css', '--minify'], { stdio: 'inherit' });
 
 // 檔名後加上內容的版本號，網站更新後瀏覽器（包含 LINE 內建瀏覽器）就不會沿用舊檔案
 const version = (file) => createHash('sha256').update(readFileSync(file)).digest('hex').slice(0, 10);

@@ -8,6 +8,16 @@
   <!-- Google Search Console 網站擁有權驗證 -->
   <meta name="google-site-verification" content="2K0PANBM_9H3waLohXALaMs1NdNTWK7A6MTi_Uhn7pA" />
 
+  <!-- 白天／黑夜模式：先套用上次的選擇（沒選過就跟手機或電腦的設定），避免畫面閃一下 -->
+  <script>
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('champion-theme'); } catch (e) {}
+      if (t !== 'light' && t !== 'dark') t = window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
+
   <!-- 載入 React -->
   <script src="assets/vendor/react-{{react}}.min.js"></script>
   <script src="assets/vendor/react-dom-{{react-dom}}.min.js"></script>
@@ -23,12 +33,11 @@
   <link rel="stylesheet" href="assets/vendor/fontawesome/css/solid.min.css">
 
   <style>
-    /* 自訂滾動條樣式 */
+    /* 自訂滾動條樣式（顏色隨白天／黑夜模式，見 src/tailwind.css） */
     .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
-    .custom-scrollbar::-webkit-scrollbar-track { background: rgba(30, 58, 138, 0.5); border-radius: 8px; }
-    .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(59, 130, 246, 0.5); border-radius: 8px; }
-    .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(96, 165, 250, 0.8); }
-    body { margin: 0; padding: 0; font-family: sans-serif; background-color: #1e3a8a; }
+    .custom-scrollbar::-webkit-scrollbar-track { border-radius: 8px; }
+    .custom-scrollbar::-webkit-scrollbar-thumb { border-radius: 8px; }
+    body { margin: 0; padding: 0; font-family: sans-serif; }
   </style>
 </head>
 <body>

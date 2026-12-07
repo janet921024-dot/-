@@ -70,6 +70,9 @@ const fetchAll = async (makeQuery) => {
   }
 };
 
+// 白天／黑夜模式（data-theme 由 index.html 開頭的小程式先設定好）
+const isLightTheme = () => document.documentElement.getAttribute('data-theme') === 'light';
+
 // 自訂羽毛球圖示元件
 const BadmintonIcon = ({ className }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'inline-block', width: '1em', height: '1em' }}>
@@ -123,7 +126,7 @@ const isIncomeSchemaError = (error) => /save_daily_income|delete_daily_income|go
 // 只留數字（輸入框不用上下鍵，手機跳出數字鍵盤）
 const digitsOnly = (v, max = 7) => String(v).replace(/\D/g, '').slice(0, max);
 // 收入趨勢圖的「總收入」線：中性淺色，和三個收入分類區隔
-const TREND_TOTAL = { key: 'total', label: '總收入', color: '#e0f2fe' };
+const TREND_TOTAL = { key: 'total', label: '總收入', color: 'var(--chart-total)' };
 
 // 熱度圖：深色＝少、淺色＝多（同一個藍色，深→淺）
 const HEAT_STEPS = ['#0e3d7e', '#1757ac', '#2370cd', '#338ced', '#6aabf1', '#9dc8f7'];
@@ -176,8 +179,8 @@ function StackedBarChart({ title, cats, buckets, series, format, tooltipTitle, a
           <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label={ariaLabel}>
             {ticks.map(v => (
               <g key={v}>
-                <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="rgba(147,197,253,0.14)" strokeWidth="1" />
-                <text x={L - 6} y={y(v) + 4} textAnchor="end" fontSize="11" fill="#93c5fd" className="tabular-nums">{tickLabel(v)}</text>
+                <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} style={{ stroke: 'var(--chart-grid)' }} strokeWidth="1" />
+                <text x={L - 6} y={y(v) + 4} textAnchor="end" fontSize="11" style={{ fill: 'var(--chart-text)' }} className="tabular-nums">{tickLabel(v)}</text>
               </g>
             ))}
             {buckets.map((bk, i) => {
@@ -197,7 +200,7 @@ function StackedBarChart({ title, cats, buckets, series, format, tooltipTitle, a
                       : <rect key={c.key} x={x} y={yTop + gap} width={barW} height={Math.max(0, h - gap)} fill={c.color} />;
                   })}
                   {(i % labelEvery === 0 || buckets.length <= 12) && (
-                    <text x={L + slot * i + slot / 2} y={H - 10} textAnchor="middle" fontSize="11" fill="#93c5fd">{bk.label}</text>
+                    <text x={L + slot * i + slot / 2} y={H - 10} textAnchor="middle" fontSize="11" style={{ fill: 'var(--chart-text)' }}>{bk.label}</text>
                   )}
                   <rect x={L + slot * i} y={T} width={slot} height={H - T - B} fill="transparent"
                     onMouseEnter={() => setHover({ i, bk })} onFocus={() => setHover({ i, bk })} onClick={() => setHover({ i, bk })} tabIndex={0}
@@ -205,7 +208,7 @@ function StackedBarChart({ title, cats, buckets, series, format, tooltipTitle, a
                 </g>
               );
             })}
-            {hover && <line x1={L + slot * hover.i + slot / 2} x2={L + slot * hover.i + slot / 2} y1={T} y2={H - B} stroke="rgba(250,204,21,0.5)" strokeWidth="1" strokeDasharray="3 3" pointerEvents="none" />}
+            {hover && <line x1={L + slot * hover.i + slot / 2} x2={L + slot * hover.i + slot / 2} y1={T} y2={H - B} style={{ stroke: 'var(--chart-cursor)' }} strokeWidth="1" strokeDasharray="3 3" pointerEvents="none" />}
           </svg>
           {hover && (
             <div className="absolute top-0 pointer-events-none bg-blue-900 border border-blue-600 rounded-lg px-3 py-2 text-xs text-blue-100 shadow-xl"
@@ -267,17 +270,17 @@ function LineChart({ title, controls, points, lines, format, ariaLabel, emptyTex
           <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label={ariaLabel}>
             {ticks.map(v => (
               <g key={v}>
-                <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="rgba(147,197,253,0.14)" strokeWidth="1" />
-                <text x={L - 6} y={y(v) + 4} textAnchor="end" fontSize="11" fill="#93c5fd" className="tabular-nums">{format(Math.round(v), true)}</text>
+                <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} style={{ stroke: 'var(--chart-grid)' }} strokeWidth="1" />
+                <text x={L - 6} y={y(v) + 4} textAnchor="end" fontSize="11" style={{ fill: 'var(--chart-text)' }} className="tabular-nums">{format(Math.round(v), true)}</text>
               </g>
             ))}
-            {points.map((p, i) => <text key={p.id} x={x(i)} y={H - 10} textAnchor="middle" fontSize="11" fill="#93c5fd">{p.label}</text>)}
-            {hover && <line x1={x(hover)} x2={x(hover)} y1={T} y2={H - B} stroke="rgba(250,204,21,0.5)" strokeWidth="1" strokeDasharray="3 3" pointerEvents="none" />}
+            {points.map((p, i) => <text key={p.id} x={x(i)} y={H - 10} textAnchor="middle" fontSize="11" style={{ fill: 'var(--chart-text)' }}>{p.label}</text>)}
+            {hover && <line x1={x(hover)} x2={x(hover)} y1={T} y2={H - B} style={{ stroke: 'var(--chart-cursor)' }} strokeWidth="1" strokeDasharray="3 3" pointerEvents="none" />}
             {/* 總收入畫在最上層，比較粗 */}
             {[...lines].reverse().map(l => (
               <g key={l.key} pointerEvents="none">
                 <path d={points.map((p, i) => `${i ? 'L' : 'M'}${x(i)},${y(p[l.key])}`).join('')} fill="none" stroke={l.color} strokeWidth={l.key === 'total' ? 3 : 2} strokeLinejoin="round" strokeLinecap="round" />
-                {points.map((p, i) => <circle key={p.id} cx={x(i)} cy={y(p[l.key])} r={hover === i ? 4.5 : 3} fill={l.color} stroke="#172554" strokeWidth="1.5" />)}
+                {points.map((p, i) => <circle key={p.id} cx={x(i)} cy={y(p[l.key])} r={hover === i ? 4.5 : 3} fill={l.color} style={{ stroke: 'var(--chart-surface)' }} strokeWidth="1.5" />)}
               </g>
             ))}
             {points.map((p, i) => (
@@ -559,7 +562,9 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
   const heatMax = Math.max(0, ...heat.flatMap(row => Object.values(row)));
   const hoursList = [];
   for (let h = 7; h <= 21; h++) hoursList.push(`${pad2(h)}:00`);
-  const heatColor = (v) => (v ? HEAT_STEPS[Math.min(HEAT_STEPS.length - 1, Math.floor((v / heatMax) * HEAT_STEPS.length))] : 'transparent');
+  // 黑夜：深＝少、亮＝多；白天反過來：淺＝少、深＝多
+  const heatSteps = isLightTheme() ? [...HEAT_STEPS].reverse() : HEAT_STEPS;
+  const heatColor = (v) => (v ? heatSteps[Math.min(heatSteps.length - 1, Math.floor((v / heatMax) * heatSteps.length))] : 'transparent');
   const topPeople = Object.values(people).sort((a, b) => b.hours - a.hours).slice(0, 10);
 
   const exportCsv = () => {
@@ -618,14 +623,14 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
     <div className="space-y-6">
       <div className="bg-blue-950 rounded-2xl border border-blue-800 p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <button onClick={() => step(-1)} aria-label="上一期" className="p-2 bg-blue-900 hover:bg-yellow-500 hover:text-blue-950 text-blue-300 rounded-lg transition-colors"><i className="fas fa-chevron-left text-[16px]"></i></button>
+          <button onClick={() => step(-1)} aria-label="上一期" className="p-2 bg-blue-900 hover:bg-yellow-500 hover:text-ink text-blue-300 rounded-lg transition-colors"><i className="fas fa-chevron-left text-[16px]"></i></button>
           <h3 className="text-lg font-bold text-white min-w-[8.5rem] text-center tabular-nums">{periodLabel}</h3>
-          <button onClick={() => step(1)} aria-label="下一期" className="p-2 bg-blue-900 hover:bg-yellow-500 hover:text-blue-950 text-blue-300 rounded-lg transition-colors"><i className="fas fa-chevron-right text-[16px]"></i></button>
+          <button onClick={() => step(1)} aria-label="下一期" className="p-2 bg-blue-900 hover:bg-yellow-500 hover:text-ink text-blue-300 rounded-lg transition-colors"><i className="fas fa-chevron-right text-[16px]"></i></button>
         </div>
         <div className="flex items-center gap-2">
           <div className="flex bg-blue-900 rounded-lg p-1 border border-blue-700" role="radiogroup" aria-label="期間">
             {[['month', '單月'], ['year', '全年']].map(([k, label]) => (
-              <button key={k} role="radio" aria-checked={mode === k} onClick={() => setMode(k)} className={`px-3 py-1.5 rounded-md text-sm font-bold transition-colors ${mode === k ? 'bg-yellow-500 text-blue-950' : 'text-blue-300 hover:text-white'}`}>{label}</button>
+              <button key={k} role="radio" aria-checked={mode === k} onClick={() => setMode(k)} className={`px-3 py-1.5 rounded-md text-sm font-bold transition-colors ${mode === k ? 'bg-yellow-500 text-ink' : 'text-blue-300 hover:text-white'}`}>{label}</button>
             ))}
           </div>
           <button onClick={exportCsv} disabled={inPeriod.length === 0 && incomeInPeriod.length === 0} className="px-3 py-2 rounded-lg text-sm font-bold bg-blue-800 text-blue-100 border border-blue-600 hover:bg-blue-700 disabled:opacity-40 whitespace-nowrap"><i className="fas fa-download mr-1 text-[14px]"></i> 匯出 CSV</button>
@@ -641,7 +646,7 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
         {incomeMissing && <p className="text-sm text-yellow-300 bg-yellow-500/10 border border-yellow-500/30 rounded-lg p-3">資料庫還沒有完整的登記功能，請先在 Supabase 執行 {incomeMissing}。</p>}
         <div className="max-w-xs">
           <label htmlFor="income-date" className="block text-xs text-blue-300 mb-1">日期</label>
-          <input id="income-date" type="date" max={todayString} value={entry.date} onChange={e => pickDate(e.target.value)} className={`${fieldCls} [color-scheme:dark]`} />
+          <input id="income-date" type="date" max={todayString} value={entry.date} onChange={e => pickDate(e.target.value)} className={`${fieldCls}`} />
         </div>
         <fieldset className="border border-blue-800 rounded-xl p-3">
           <legend className="px-1 text-sm font-bold text-white">暢打</legend>
@@ -710,7 +715,7 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-blue-200 tabular-nums">暢打收入 <span className="text-white font-bold">{previewMoney(entryOpenPlay)}</span>　＋ 用品 <span className="text-white font-bold">{previewMoney(entryGoods)}</span></p>
-          <button type="submit" disabled={entryBusy} className="px-6 py-2.5 bg-yellow-500 text-blue-950 font-bold rounded-lg hover:bg-yellow-400 disabled:opacity-50">{entryBusy ? '儲存中…' : incomeRows[entry.date] ? '更新這一天' : '儲存'}</button>
+          <button type="submit" disabled={entryBusy} className="px-6 py-2.5 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400 disabled:opacity-50">{entryBusy ? '儲存中…' : incomeRows[entry.date] ? '更新這一天' : '儲存'}</button>
         </div>
         {entryNotice && <p role="status" className="text-sm text-yellow-300">{entryNotice}</p>}
         {incomeInPeriod.length > 0 && (
@@ -748,7 +753,7 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
         controls={(
           <div className="flex bg-blue-900 rounded-lg p-1 border border-blue-700" role="radiogroup" aria-label="趨勢期間">
             {[['week', '近一週'], ['year', '近一年']].map(([k, label]) => (
-              <button key={k} role="radio" aria-checked={trendMode === k} onClick={() => setTrendMode(k)} className={`px-3 py-1.5 rounded-md text-sm font-bold transition-colors ${trendMode === k ? 'bg-yellow-500 text-blue-950' : 'text-blue-300 hover:text-white'}`}>{label}</button>
+              <button key={k} role="radio" aria-checked={trendMode === k} onClick={() => setTrendMode(k)} className={`px-3 py-1.5 rounded-md text-sm font-bold transition-colors ${trendMode === k ? 'bg-yellow-500 text-ink' : 'text-blue-300 hover:text-white'}`}>{label}</button>
             ))}
           </div>
         )}
@@ -818,7 +823,7 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         <div className="bg-blue-950 rounded-2xl border border-blue-800 p-4 sm:p-5 min-w-0">
           <h4 className="text-white font-bold mb-1">尖峰時段</h4>
-          <p className="text-xs text-blue-400 mb-3">每格是該星期幾、該時段的預約場時合計，顏色越亮越熱門。</p>
+          <p className="text-xs text-blue-400 mb-3">每格是該星期幾、該時段的預約場時合計，{isLightTheme() ? '顏色越深越熱門' : '顏色越亮越熱門'}。</p>
           <div className="overflow-x-auto">
             <table className="text-[10px] text-blue-300 tabular-nums border-separate" style={{ borderSpacing: 2 }}>
               <thead><tr><th></th>{hoursList.map(h => <th key={h} className="font-normal px-0.5">{parseInt(h, 10)}</th>)}</tr></thead>
@@ -828,7 +833,7 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
                     <th className="font-normal pr-1 text-right whitespace-nowrap">週{WEEKDAYS[wd]}</th>
                     {hoursList.map(h => {
                       const v = heat[wd][h] || 0;
-                      return <td key={h} title={`週${WEEKDAYS[wd]} ${h}：${v} 場時`} className="w-6 h-6 rounded" style={{ background: heatColor(v), outline: v ? 'none' : '1px solid rgba(147,197,253,0.12)', outlineOffset: -1 }}></td>;
+                      return <td key={h} title={`週${WEEKDAYS[wd]} ${h}：${v} 場時`} className="w-6 h-6 rounded" style={{ background: heatColor(v), outline: v ? 'none' : '1px solid var(--chart-grid)', outlineOffset: -1 }}></td>;
                     })}
                   </tr>
                 ))}
@@ -873,6 +878,20 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
 }
 
 function App() {
+  const [theme, setTheme] = useState(() => (isLightTheme() ? 'light' : 'dark'));
+  const toggleTheme = () => {
+    const next = theme === 'light' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem('champion-theme', next); } catch (e) { /* 無痕模式等情況存不了，只影響下次開啟 */ }
+    setTheme(next);
+  };
+  const PILL = 'text-xs font-medium px-3 py-2 sm:py-1.5 rounded-full border border-blue-600 bg-blue-800 text-white hover:bg-blue-700';
+  const themeButton = (extra = '', look = PILL, iconOnly = false) => (
+    <button type="button" onClick={toggleTheme} aria-label={theme === 'light' ? '切換成黑夜模式' : '切換成白天模式'} title={theme === 'light' ? '切換成黑夜模式' : '切換成白天模式'}
+      className={`flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${look} ${extra}`}>
+      <i className={`fas ${theme === 'light' ? 'fa-moon' : 'fa-sun'} text-[14px]`}></i>{!iconOnly && (theme === 'light' ? ' 黑夜' : ' 白天')}
+    </button>
+  );
   const [view, setView] = useState(!IS_ADMIN_PAGE ? 'booking' : OPENED_FROM_RESET_LINK ? 'reset-password' : 'admin-login'); // 'booking', 'done', 'schedule', 'lookup', 'admin-login', 'admin-panel', 'reset-password'
 
   const [step, setStep] = useState(1);
@@ -1567,19 +1586,23 @@ function App() {
 
   const siteHeader = (active) => (
     <header className="flex flex-col sm:flex-row sm:flex-wrap sm:justify-between sm:items-center gap-3 p-4 sm:px-6 bg-blue-950/80 backdrop-blur-md sticky top-0 z-10 border-b border-blue-800">
-      <h1 className="text-xl font-bold text-yellow-400 flex items-center tracking-wide">
-        冠軍羽球館 <span className="text-sm font-normal text-blue-200 ml-2">（國光店）</span>
-      </h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-xl font-bold text-yellow-400 flex items-center tracking-wide">
+          冠軍羽球館 <span className="text-sm font-normal text-blue-200 ml-2">（國光店）</span>
+        </h1>
+        {themeButton('sm:hidden')}
+      </div>
       <nav className="grid grid-cols-3 sm:flex sm:items-center gap-2">
-        <button onClick={() => setView('schedule')} className={`flex items-center justify-center gap-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 rounded-full border transition-colors whitespace-nowrap ${active === 'schedule' ? 'bg-yellow-500 border-yellow-400 text-blue-950 font-bold' : 'border-blue-600 bg-blue-800 text-white hover:bg-blue-700'}`}>
+        <button onClick={() => setView('schedule')} className={`flex items-center justify-center gap-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 rounded-full border transition-colors whitespace-nowrap ${active === 'schedule' ? 'bg-yellow-500 border-yellow-400 text-ink font-bold' : 'border-blue-600 bg-blue-800 text-white hover:bg-blue-700'}`}>
           <i className="fas fa-calendar-alt text-[14px]"></i> 場地狀況
         </button>
-        <button onClick={startBooking} className={`flex items-center justify-center gap-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 rounded-full border transition-colors whitespace-nowrap ${active === 'booking' ? 'bg-yellow-500 border-yellow-400 text-blue-950 font-bold' : 'border-blue-600 bg-blue-800 text-white hover:bg-blue-700'}`}>
+        <button onClick={startBooking} className={`flex items-center justify-center gap-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 rounded-full border transition-colors whitespace-nowrap ${active === 'booking' ? 'bg-yellow-500 border-yellow-400 text-ink font-bold' : 'border-blue-600 bg-blue-800 text-white hover:bg-blue-700'}`}>
           <i className="fas fa-calendar-day text-[14px]"></i> 預約場地
         </button>
-        <button onClick={() => setView('lookup')} className={`flex items-center justify-center gap-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 rounded-full border transition-colors whitespace-nowrap ${active === 'lookup' ? 'bg-yellow-500 border-yellow-400 text-blue-950 font-bold' : 'border-blue-600 bg-blue-800 text-white hover:bg-blue-700'}`}>
+        <button onClick={() => setView('lookup')} className={`flex items-center justify-center gap-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 rounded-full border transition-colors whitespace-nowrap ${active === 'lookup' ? 'bg-yellow-500 border-yellow-400 text-ink font-bold' : 'border-blue-600 bg-blue-800 text-white hover:bg-blue-700'}`}>
           <i className="fas fa-search text-[14px]"></i> 查詢預約
         </button>
+        {themeButton('hidden sm:flex')}
       </nav>
       {(loadError || !dataLoaded) && (
         <p role="status" className={`sm:basis-full text-xs font-bold px-3 py-2 rounded-lg ${loadError ? 'bg-red-950 text-red-300 border border-red-800' : 'bg-blue-900 text-blue-200'}`}>
@@ -1601,7 +1624,7 @@ function App() {
 
   const bookingCard = (b) => (
     <div key={b.id} className="bg-blue-950 border border-blue-700 rounded-2xl p-5 shadow-lg relative overflow-hidden">
-      <div className={`absolute top-0 right-0 px-3 py-1 text-xs font-bold rounded-bl-xl ${b.isConfirmed ? 'bg-green-500 text-white' : 'bg-yellow-500 text-blue-950'}`}>
+      <div className={`absolute top-0 right-0 px-3 py-1 text-xs font-bold rounded-bl-xl ${b.isConfirmed ? 'bg-green-500 text-white' : 'bg-yellow-500 text-ink'}`}>
         {b.isConfirmed ? '已確認成功' : '等待店家確認'}
       </div>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mt-2">
@@ -1644,7 +1667,7 @@ function App() {
           </div>
 
           <div className="flex flex-col sm:flex-row gap-3 mt-8">
-            <button onClick={startBooking} className="flex-1 flex items-center justify-center px-6 py-3 bg-yellow-500 text-blue-950 font-bold rounded-xl hover:bg-yellow-400 transition-all shadow-lg">
+            <button onClick={startBooking} className="flex-1 flex items-center justify-center px-6 py-3 bg-yellow-500 text-ink font-bold rounded-xl hover:bg-yellow-400 transition-all shadow-lg">
               <i className="fas fa-calendar-day mr-2 text-[18px]"></i> 再預約一筆
             </button>
             <button onClick={() => setView('lookup')} className="flex-1 flex items-center justify-center px-6 py-3 rounded-xl border border-blue-600 text-blue-100 font-bold hover:bg-blue-800 transition-colors">
@@ -1704,7 +1727,7 @@ function App() {
               const day = new Date(d).getDay();
               const weekend = day === 0 || day === 6;
               return (
-                <button key={d} role="tab" aria-selected={selected} onClick={() => setScheduleDate(d)} className={`flex-shrink-0 w-[4.5rem] flex flex-col items-center py-2 rounded-xl border-2 transition-all ${selected ? 'bg-yellow-500 border-yellow-400 text-blue-950 shadow-md' : 'bg-blue-900/60 border-blue-700 text-white hover:border-yellow-400'}`}>
+                <button key={d} role="tab" aria-selected={selected} onClick={() => setScheduleDate(d)} className={`flex-shrink-0 w-[4.5rem] flex flex-col items-center py-2 rounded-xl border-2 transition-all ${selected ? 'bg-yellow-500 border-yellow-400 text-ink shadow-md' : 'bg-blue-900/60 border-blue-700 text-white hover:border-yellow-400'}`}>
                   <span className={`text-xs font-bold ${selected ? '' : weekend ? 'text-yellow-400' : 'text-blue-300'}`}>{d === todayString ? '今天' : `週${weekdayOf(d)}`}</span>
                   <span className="text-lg font-extrabold leading-tight">{parseInt(d.slice(5, 7), 10)}/{parseInt(d.slice(8), 10)}</span>
                   <span className={`text-[10px] font-bold ${selected ? 'text-blue-900' : free > 0 ? 'text-green-400' : 'text-red-400'}`}>{free > 0 ? `空位 ${free}` : '已滿'}</span>
@@ -1793,7 +1816,7 @@ function App() {
               <label htmlFor="lookup-code" className="block text-sm font-medium text-blue-200 mb-1.5 flex items-center"><i className="fas fa-money-bill-wave mr-1 text-[16px]"></i> 匯款後五碼</label>
               <input id="lookup-code" type="text" inputMode="numeric" placeholder="5 位數字" value={lookupCode} onChange={e => editLookup(setLookupCode)(e.target.value.replace(/\D/g, '').slice(0, 5))} className="w-full bg-blue-900 border border-blue-700 rounded-xl p-3.5 text-white font-mono text-lg tracking-widest focus:outline-none focus:border-yellow-400 transition-all placeholder-blue-500 placeholder:tracking-normal" />
             </div>
-            <button type="submit" disabled={!lookupReady || lookupBusy} className="sm:col-span-3 py-3 bg-yellow-500 text-blue-950 font-bold rounded-xl hover:bg-yellow-400 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center">
+            <button type="submit" disabled={!lookupReady || lookupBusy} className="sm:col-span-3 py-3 bg-yellow-500 text-ink font-bold rounded-xl hover:bg-yellow-400 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center">
               <i className="fas fa-search mr-2 text-[16px]"></i> {lookupBusy ? '查詢中…' : '查詢'}
             </button>
           </form>
@@ -1838,7 +1861,7 @@ function App() {
             <input id="reset-new-password" type="password" autoComplete="new-password" placeholder="新密碼" value={newPassword} onChange={e => { setNewPassword(e.target.value); setPwdNotice(''); }} className={inputCls} />
             <input id="reset-new-password-2" type="password" autoComplete="new-password" placeholder="再輸入一次新密碼" value={newPassword2} onChange={e => { setNewPassword2(e.target.value); setPwdNotice(''); }} className={inputCls} />
             {pwdNotice && <p className="text-yellow-300 text-sm text-center font-medium">{pwdNotice}</p>}
-            <button type="submit" disabled={authBusy} className="w-full py-4 bg-yellow-500 text-blue-950 font-bold rounded-xl hover:bg-yellow-400 transition-colors disabled:opacity-50">{authBusy ? '儲存中…' : '儲存新密碼並進入後台'}</button>
+            <button type="submit" disabled={authBusy} className="w-full py-4 bg-yellow-500 text-ink font-bold rounded-xl hover:bg-yellow-400 transition-colors disabled:opacity-50">{authBusy ? '儲存中…' : '儲存新密碼並進入後台'}</button>
           </form>
         </div>
       </div>
@@ -1850,6 +1873,7 @@ function App() {
       <div className="min-h-screen flex items-center justify-center p-4">
         <div className="bg-blue-950 p-8 rounded-2xl border border-blue-800 w-full max-w-sm shadow-2xl relative overflow-hidden">
           <div className="absolute top-0 left-0 w-full h-2 bg-red-500"></div>
+          <div className="flex justify-end -mt-3 mb-2">{themeButton()}</div>
           <h2 className="text-2xl font-bold text-center text-red-400 mb-6 flex justify-center items-center">
             <i className="fas fa-user-shield mr-2 text-[24px]"></i> {resetMode ? '忘記密碼' : '管理員登入'}
           </h2>
@@ -1966,8 +1990,8 @@ function App() {
       <div className="min-h-screen bg-blue-900 p-4 sm:p-6 font-sans">
         <div className="max-w-7xl mx-auto">
           <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-6 gap-4 bg-blue-950 p-4 rounded-xl border border-blue-800 shadow-lg">
-            <div>
-              <h2 className="text-2xl font-bold text-yellow-400 flex items-center">
+            <div className="shrink-0">
+              <h2 className="text-2xl font-bold text-yellow-400 flex items-center whitespace-nowrap">
                 <i className="fas fa-user-shield mr-2 text-[22px]"></i> 預約管理系統
                 <span className="text-sm font-normal text-blue-300 ml-3 bg-blue-900 px-2 py-1 rounded border border-blue-700">
                   身分：{currentAdmin?.role === 'main' ? '主管理員' : '副管理員'}
@@ -1977,41 +2001,42 @@ function App() {
 
             <div className="flex flex-wrap gap-3 w-full lg:w-auto">
               <div className="flex bg-blue-900 rounded-lg p-1 border border-blue-700 w-full sm:w-auto overflow-x-auto">
-                <button onClick={() => setAdminTab('list')} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'list' ? 'bg-yellow-500 text-blue-950 shadow' : 'text-blue-300 hover:text-white'}`}>
+                <button onClick={() => setAdminTab('list')} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'list' ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
                   <i className="fas fa-list text-[16px] mr-2"></i> 預約列表
                 </button>
-                <button onClick={() => setAdminTab('calendar')} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'calendar' ? 'bg-yellow-500 text-blue-950 shadow' : 'text-blue-300 hover:text-white'}`}>
+                <button onClick={() => setAdminTab('calendar')} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'calendar' ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
                   <i className="fas fa-calendar-day text-[16px] mr-2"></i> 檔期表
                 </button>
-                <button onClick={() => setAdminTab('customers')} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'customers' ? 'bg-yellow-500 text-blue-950 shadow' : 'text-blue-300 hover:text-white'}`}>
+                <button onClick={() => setAdminTab('customers')} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'customers' ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
                   <i className="fas fa-users text-[16px] mr-2"></i> 客人名單
                 </button>
                 {currentAdmin?.role === 'main' && (
-                  <button onClick={() => setAdminTab('finance')} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'finance' ? 'bg-yellow-500 text-blue-950 shadow' : 'text-blue-300 hover:text-white'}`}>
+                  <button onClick={() => setAdminTab('finance')} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'finance' ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
                     <i className="fas fa-chart-bar text-[16px] mr-2"></i> 財務報表
                   </button>
                 )}
                 {currentAdmin?.role === 'main' && (
-                  <button onClick={() => { setAdminTab('openplay'); setEditingOpCourts(getOpenPlayCourts(opManageDate)); }} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'openplay' ? 'bg-yellow-500 text-blue-950 shadow' : 'text-blue-300 hover:text-white'}`}>
+                  <button onClick={() => { setAdminTab('openplay'); setEditingOpCourts(getOpenPlayCourts(opManageDate)); }} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'openplay' ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
                     <BadmintonIcon className="text-[16px] mr-2" /> 暢打管理
                   </button>
                 )}
                 {/* 設定只給主管理員；副管理員的密碼由主管理員在這裡修改 */}
                 {currentAdmin?.role === 'main' && (
-                  <button onClick={() => { setAdminTab('settings'); setPwdNotice(''); setShopNotice(''); setShopForm(shop); loadAdmins(); }} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'settings' ? 'bg-yellow-500 text-blue-950 shadow' : 'text-blue-300 hover:text-white'}`}>
+                  <button onClick={() => { setAdminTab('settings'); setPwdNotice(''); setShopNotice(''); setShopForm(shop); loadAdmins(); }} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'settings' ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
                     <i className="fas fa-cog text-[16px] mr-2"></i> 設定
                   </button>
                 )}
               </div>
 
               {currentAdmin?.role === 'main' && adminTab !== 'settings' && adminTab !== 'openplay' && adminTab !== 'customers' && adminTab !== 'finance' && (
-                <button onClick={() => { setBulkConflicts([]); setShowBulkModal(true); }} className="flex-1 sm:flex-none flex items-center justify-center px-4 py-2.5 bg-yellow-500 text-blue-950 font-bold rounded-lg hover:bg-yellow-400 transition-colors shadow-lg">
+                <button onClick={() => { setBulkConflicts([]); setShowBulkModal(true); }} className="flex-1 sm:flex-none flex items-center justify-center px-4 py-2.5 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400 transition-colors shadow-lg">
                   <i className="fas fa-plus-circle text-[18px] mr-1"></i> 新增預約
                 </button>
               )}
               <a href="./" target="_blank" rel="noopener" className="flex items-center justify-center px-4 py-2.5 bg-blue-800 text-blue-100 rounded-lg hover:bg-blue-700 hover:text-white transition-colors border border-blue-700">
                 <i className="fas fa-home text-[16px] mr-1"></i> 預約網頁
               </a>
+              {themeButton('', 'px-3.5 py-2.5 bg-blue-800 text-blue-100 rounded-lg hover:bg-blue-700 hover:text-white border border-blue-700', true)}
               <button onClick={handleAdminLogout} className="flex items-center justify-center px-4 py-2.5 bg-blue-800 text-blue-100 rounded-lg hover:bg-blue-700 hover:text-white transition-colors border border-blue-700">
                 <i className="fas fa-sign-out-alt text-[18px] mr-1"></i> 退出
               </button>
@@ -2023,13 +2048,13 @@ function App() {
             <div className="bg-blue-950 rounded-2xl border border-blue-800 overflow-hidden shadow-2xl">
               <div className="bg-blue-900/50 p-4 border-b border-blue-800 flex flex-wrap items-center justify-between gap-3">
               <div className="flex gap-2 overflow-x-auto custom-scrollbar">
-                <button onClick={() => setListFilter('all')} className={`px-4 py-1.5 rounded-full text-sm font-bold whitespace-nowrap transition-colors ${listFilter === 'all' ? 'bg-yellow-500 text-blue-950' : 'bg-blue-900 border border-blue-700 text-blue-300 hover:text-white'}`}>全部預約</button>
-                <button onClick={() => setListFilter('pending')} className={`px-4 py-1.5 rounded-full text-sm font-bold whitespace-nowrap transition-colors flex items-center ${listFilter === 'pending' ? 'bg-yellow-500 text-blue-950' : 'bg-blue-900 border border-blue-700 text-blue-300 hover:text-white'}`}>
+                <button onClick={() => setListFilter('all')} className={`px-4 py-1.5 rounded-full text-sm font-bold whitespace-nowrap transition-colors ${listFilter === 'all' ? 'bg-yellow-500 text-ink' : 'bg-blue-900 border border-blue-700 text-blue-300 hover:text-white'}`}>全部預約</button>
+                <button onClick={() => setListFilter('pending')} className={`px-4 py-1.5 rounded-full text-sm font-bold whitespace-nowrap transition-colors flex items-center ${listFilter === 'pending' ? 'bg-yellow-500 text-ink' : 'bg-blue-900 border border-blue-700 text-blue-300 hover:text-white'}`}>
                   待確認
                   {pendingCount > 0 && <span className={`ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] ${listFilter === 'pending' ? 'bg-red-500 text-white' : 'bg-red-500 text-white'}`}>{pendingCount}</span>}
                 </button>
-                <button onClick={() => setListFilter('regular')} className={`px-4 py-1.5 rounded-full text-sm font-bold whitespace-nowrap transition-colors ${listFilter === 'regular' ? 'bg-yellow-500 text-blue-950' : 'bg-blue-900 border border-blue-700 text-blue-300 hover:text-white'}`}>臨打預約</button>
-                <button onClick={() => setListFilter('bulk')} className={`px-4 py-1.5 rounded-full text-sm font-bold whitespace-nowrap transition-colors ${listFilter === 'bulk' ? 'bg-yellow-500 text-blue-950' : 'bg-blue-900 border border-blue-700 text-blue-300 hover:text-white'}`}>週期預約</button>
+                <button onClick={() => setListFilter('regular')} className={`px-4 py-1.5 rounded-full text-sm font-bold whitespace-nowrap transition-colors ${listFilter === 'regular' ? 'bg-yellow-500 text-ink' : 'bg-blue-900 border border-blue-700 text-blue-300 hover:text-white'}`}>臨打預約</button>
+                <button onClick={() => setListFilter('bulk')} className={`px-4 py-1.5 rounded-full text-sm font-bold whitespace-nowrap transition-colors ${listFilter === 'bulk' ? 'bg-yellow-500 text-ink' : 'bg-blue-900 border border-blue-700 text-blue-300 hover:text-white'}`}>週期預約</button>
               </div>
                 <p className="text-xs text-blue-300">在日期上<b className="text-yellow-400">點兩下</b>查看當天預約 · 以前的紀錄請到「客人名單」查看</p>
               </div>
@@ -2068,7 +2093,7 @@ function App() {
                             <div className="flex flex-wrap items-center gap-2">
                               {openDates[group.date] ? <i className="fas fa-chevron-down text-blue-400 text-[12px]"></i> : <i className="fas fa-chevron-right text-blue-400 text-[12px]"></i>}
                               <span className="text-white font-bold text-base">{label}</span>
-                              {tag && <span className={`px-2 py-0.5 rounded text-xs font-bold ${tag === '今天' ? 'bg-yellow-500 text-blue-950' : 'bg-blue-700 text-blue-100'}`}>{tag}</span>}
+                              {tag && <span className={`px-2 py-0.5 rounded text-xs font-bold ${tag === '今天' ? 'bg-yellow-500 text-ink' : 'bg-blue-700 text-blue-100'}`}>{tag}</span>}
                               <span className="text-blue-300 text-xs">{group.items.length} 筆</span>
                               {groupPending > 0 && <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-500 text-white">待確認 {groupPending}</span>}
                               {!openDates[group.date] && <span className="text-blue-400 text-xs ml-auto">點兩下查看</span>}
@@ -2137,7 +2162,7 @@ function App() {
             <div className="bg-blue-950 rounded-2xl border border-blue-800 overflow-hidden shadow-2xl">
               <div className="px-4 pt-4 bg-blue-900/50 flex gap-2 overflow-x-auto custom-scrollbar" role="tablist" aria-label="客人分類">
                 {[['walkin', '臨打'], ['bulk', '週期'], ['coach', '教練']].map(([tab, label]) => (
-                  <button key={tab} role="tab" aria-selected={customerTab === tab} onClick={() => { setCustomerTab(tab); setExpandedPhone(null); }} className={`px-5 py-2 rounded-t-lg text-sm font-bold whitespace-nowrap transition-colors ${customerTab === tab ? 'bg-yellow-500 text-blue-950' : 'bg-blue-900 text-blue-300 hover:text-white'}`}>
+                  <button key={tab} role="tab" aria-selected={customerTab === tab} onClick={() => { setCustomerTab(tab); setExpandedPhone(null); }} className={`px-5 py-2 rounded-t-lg text-sm font-bold whitespace-nowrap transition-colors ${customerTab === tab ? 'bg-yellow-500 text-ink' : 'bg-blue-900 text-blue-300 hover:text-white'}`}>
                     {label} <span className={`ml-1 text-xs ${customerTab === tab ? 'text-blue-900' : 'text-blue-400'}`}>{tabCounts[tab] || 0}</span>
                   </button>
                 ))}
@@ -2244,9 +2269,9 @@ function App() {
             <div className="flex flex-col xl:flex-row gap-6 animate-in fade-in">
               <div className="w-full xl:w-1/3 bg-blue-950 rounded-2xl border border-blue-800 p-5 shadow-2xl h-fit">
                 <div className="flex justify-between items-center mb-6">
-                  <button onClick={prevMonth} className="p-2 bg-blue-900 hover:bg-yellow-500 hover:text-blue-950 text-blue-300 rounded-lg transition-colors"><i className="fas fa-chevron-left text-[20px]"></i></button>
+                  <button onClick={prevMonth} className="p-2 bg-blue-900 hover:bg-yellow-500 hover:text-ink text-blue-300 rounded-lg transition-colors"><i className="fas fa-chevron-left text-[20px]"></i></button>
                   <h3 className="text-lg font-bold text-white">{year} 年 {month + 1} 月</h3>
-                  <button onClick={nextMonth} className="p-2 bg-blue-900 hover:bg-yellow-500 hover:text-blue-950 text-blue-300 rounded-lg transition-colors"><i className="fas fa-chevron-right text-[20px]"></i></button>
+                  <button onClick={nextMonth} className="p-2 bg-blue-900 hover:bg-yellow-500 hover:text-ink text-blue-300 rounded-lg transition-colors"><i className="fas fa-chevron-right text-[20px]"></i></button>
                 </div>
 
                 <div className="grid grid-cols-7 gap-2 mb-2 text-center text-xs font-bold text-blue-400">
@@ -2261,10 +2286,10 @@ function App() {
                       <button
                         key={item.dateStr} onClick={() => setSelectedGridDate(item.dateStr)}
                         className={`relative aspect-square flex flex-col items-center justify-center rounded-xl border-2 transition-all p-1
-                          ${isSelected ? 'bg-yellow-500 border-yellow-400 text-blue-950 shadow-md scale-105 z-10' : 'bg-blue-900/50 border-blue-800/50 text-white hover:border-yellow-500 hover:bg-blue-800'}`}
+                          ${isSelected ? 'bg-yellow-500 border-yellow-400 text-ink shadow-md scale-105 z-10' : 'bg-blue-900/50 border-blue-800/50 text-white hover:border-yellow-500 hover:bg-blue-800'}`}
                       >
                         <span className={`text-sm font-bold ${isToday && !isSelected ? 'text-yellow-400' : ''}`}>{item.day}</span>
-                        {item.count > 0 && <span className={`text-[10px] mt-1 px-1.5 rounded-full font-bold ${isSelected ? 'bg-blue-900 text-yellow-400' : 'bg-yellow-500 text-blue-950'}`}>{item.count} 筆</span>}
+                        {item.count > 0 && <span className={`text-[10px] mt-1 px-1.5 rounded-full font-bold ${isSelected ? 'bg-blue-900 text-yellow-400' : 'bg-yellow-500 text-ink'}`}>{item.count} 筆</span>}
                       </button>
                     );
                   })}
@@ -2355,7 +2380,7 @@ function App() {
                     <input type="date" value={opManageDate} onChange={e => {
                         setOpManageDate(e.target.value);
                         setEditingOpCourts(getOpenPlayCourts(e.target.value));
-                    }} className="w-full bg-blue-950 border border-blue-600 rounded-lg p-3 text-white focus:outline-none focus:border-yellow-400 cursor-pointer [color-scheme:dark]" />
+                    }} className="w-full bg-blue-950 border border-blue-600 rounded-lg p-3 text-white focus:outline-none focus:border-yellow-400 cursor-pointer" />
                     <div className="mt-3 bg-blue-950/80 p-3 rounded-lg border border-blue-800">
                       <p className="text-sm text-blue-200">
                         <span className="font-bold text-yellow-400">該日暢打時段：</span>
@@ -2399,7 +2424,7 @@ function App() {
                       refreshAll();
                       if (error) { alert(errorText(error)); return; }
                       alert(`${opManageDate} 暢打保留場地設定成功！`);
-                    }} className="w-full py-3 bg-yellow-500 text-blue-950 font-bold rounded-xl hover:bg-yellow-400 transition-shadow shadow-lg flex items-center justify-center">
+                    }} className="w-full py-3 bg-yellow-500 text-ink font-bold rounded-xl hover:bg-yellow-400 transition-shadow shadow-lg flex items-center justify-center">
                       <i className="fas fa-save mr-2 text-[18px]"></i> 儲存此日設定
                     </button>
                   </div>
@@ -2428,7 +2453,7 @@ function App() {
                     <input id="settings-new-password-2" type="password" autoComplete="new-password" value={newPassword2} onChange={e => { setNewPassword2(e.target.value); setPwdNotice(''); }} className="w-full bg-blue-950 border border-blue-600 rounded-lg p-3 text-white focus:outline-none focus:border-yellow-400" />
                   </div>
                   {pwdNotice && <p className="text-yellow-300 text-sm font-medium">{pwdNotice}</p>}
-                  <button type="submit" disabled={authBusy} className="w-full py-2.5 bg-yellow-500 text-blue-950 font-bold rounded-lg hover:bg-yellow-400 disabled:opacity-50">{authBusy ? '儲存中…' : '儲存新密碼'}</button>
+                  <button type="submit" disabled={authBusy} className="w-full py-2.5 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400 disabled:opacity-50">{authBusy ? '儲存中…' : '儲存新密碼'}</button>
                 </form>
 
                 {currentAdmin?.role === 'main' && (
@@ -2449,7 +2474,7 @@ function App() {
                           {pwdEditEmail === a.email && (
                             <form onSubmit={saveSubAdminPassword} className="flex gap-2">
                               <input id="sub-admin-new-password" type="text" autoComplete="off" placeholder="新密碼（至少 8 碼）" value={pwdEditValue} onChange={e => setPwdEditValue(e.target.value)} className="flex-1 min-w-0 bg-blue-950 border border-blue-600 rounded-lg p-2 text-white font-mono focus:outline-none focus:border-yellow-400" />
-                              <button type="submit" disabled={subBusy} className="px-3 py-2 bg-yellow-500 text-blue-950 font-bold rounded-lg hover:bg-yellow-400 whitespace-nowrap disabled:opacity-50">儲存</button>
+                              <button type="submit" disabled={subBusy} className="px-3 py-2 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400 whitespace-nowrap disabled:opacity-50">儲存</button>
                             </form>
                           )}
                         </li>
@@ -2459,7 +2484,7 @@ function App() {
                       <p className="text-sm text-white font-bold">新增副管理員</p>
                       <input id="sub-admin-email" type="email" required autoComplete="off" placeholder="員工的 Email（忘記密碼時會寄到這裡）" value={subEmail} onChange={e => setSubEmail(e.target.value)} className="w-full bg-blue-950 border border-blue-600 rounded-lg p-2.5 text-white focus:outline-none focus:border-yellow-400" />
                       <input id="sub-admin-password" type="text" required autoComplete="off" placeholder="設定密碼（至少 8 碼）" value={subPassword} onChange={e => setSubPassword(e.target.value)} className="w-full bg-blue-950 border border-blue-600 rounded-lg p-2.5 text-white font-mono focus:outline-none focus:border-yellow-400" />
-                      <button type="submit" disabled={subBusy} className="w-full py-2.5 bg-yellow-500 text-blue-950 font-bold rounded-lg hover:bg-yellow-400 disabled:opacity-50">{subBusy ? '處理中…' : '建立副管理員'}</button>
+                      <button type="submit" disabled={subBusy} className="w-full py-2.5 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400 disabled:opacity-50">{subBusy ? '處理中…' : '建立副管理員'}</button>
                     </form>
                   </div>
                 )}
@@ -2482,7 +2507,7 @@ function App() {
                       ))}
                     </div>
                     {shopNotice && <p className="text-yellow-300 text-sm font-medium">{shopNotice}</p>}
-                    <button type="submit" className="w-full sm:w-auto px-6 py-2.5 bg-yellow-500 text-blue-950 font-bold rounded-lg hover:bg-yellow-400">儲存店家資訊</button>
+                    <button type="submit" className="w-full sm:w-auto px-6 py-2.5 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400">儲存店家資訊</button>
                   </form>
                 )}
               </div>
@@ -2505,7 +2530,7 @@ function App() {
               <div className="p-6 space-y-5">
                 <div className="grid grid-cols-2 gap-2 bg-blue-900 rounded-lg p-1 border border-blue-700" role="radiogroup" aria-label="預約類型">
                   {[['single', '單次（指定一天）'], ['bulk', '週期（月繳、季繳…）']].map(([mode, label]) => (
-                    <button key={mode} type="button" role="radio" aria-checked={bulkData.mode === mode} onClick={() => { setBulkData({ ...bulkData, mode }); setBulkConflicts([]); }} className={`py-2.5 rounded-md text-sm font-bold transition-all ${bulkData.mode === mode ? 'bg-yellow-500 text-blue-950 shadow' : 'text-blue-300 hover:text-white'}`}>
+                    <button key={mode} type="button" role="radio" aria-checked={bulkData.mode === mode} onClick={() => { setBulkData({ ...bulkData, mode }); setBulkConflicts([]); }} className={`py-2.5 rounded-md text-sm font-bold transition-all ${bulkData.mode === mode ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
                       {label}
                     </button>
                   ))}
@@ -2537,7 +2562,7 @@ function App() {
 
                 <div>
                   <label htmlFor="admin-booking-date" className="block text-sm font-medium text-blue-200 mb-1.5">{bulkData.mode === 'single' ? '預約日期' : '首次預約日期'}</label>
-                  <input id="admin-booking-date" type="date" min={todayString} value={bulkData.startDate} onChange={e => setBulkData({...bulkData, startDate: e.target.value})} className="w-full bg-blue-900 border border-blue-700 rounded-lg p-3 text-white focus:border-yellow-400 focus:outline-none [color-scheme:dark] cursor-pointer" />
+                  <input id="admin-booking-date" type="date" min={todayString} value={bulkData.startDate} onChange={e => setBulkData({...bulkData, startDate: e.target.value})} className="w-full bg-blue-900 border border-blue-700 rounded-lg p-3 text-white focus:border-yellow-400 focus:outline-none cursor-pointer" />
                 </div>
 
                 <div>
@@ -2549,7 +2574,7 @@ function App() {
                         <button key={time} type="button" onClick={() => {
                           const newTimes = selected ? bulkData.times.filter(t => t !== time) : [...bulkData.times, time];
                           setBulkData({...bulkData, times: newTimes});
-                        }} className={`py-2 px-1 rounded-lg border text-xs font-medium transition-colors ${selected ? 'bg-yellow-500 border-yellow-400 text-blue-950' : 'bg-blue-900 border-blue-700 text-blue-100 hover:border-yellow-400'}`}>
+                        }} className={`py-2 px-1 rounded-lg border text-xs font-medium transition-colors ${selected ? 'bg-yellow-500 border-yellow-400 text-ink' : 'bg-blue-900 border-blue-700 text-blue-100 hover:border-yellow-400'}`}>
                           {displayTime(time)}
                         </button>
                       );
@@ -2567,7 +2592,7 @@ function App() {
                         <button key={c} type="button" onClick={() => {
                           const newCourts = selected ? bulkData.courts.filter(court => court !== cStr) : [...bulkData.courts, cStr];
                           setBulkData({...bulkData, courts: newCourts});
-                        }} className={`flex-1 py-3 rounded-lg border-2 font-bold transition-all ${selected ? 'bg-yellow-500 border-yellow-400 text-blue-950' : 'bg-blue-900 border-blue-700 text-white hover:border-yellow-400'}`}>
+                        }} className={`flex-1 py-3 rounded-lg border-2 font-bold transition-all ${selected ? 'bg-yellow-500 border-yellow-400 text-ink' : 'bg-blue-900 border-blue-700 text-white hover:border-yellow-400'}`}>
                           第 {c} 場
                         </button>
                       );
@@ -2588,7 +2613,7 @@ function App() {
 
               <div className="p-5 border-t border-blue-800 flex justify-end gap-3 bg-blue-900/30 rounded-b-2xl">
                 <button onClick={() => setShowBulkModal(false)} className="px-5 py-2 rounded-lg text-blue-200 hover:text-white hover:bg-blue-800 transition-colors">取消</button>
-                <button onClick={handleBulkSubmit} className="px-6 py-2 bg-yellow-500 text-blue-950 font-bold rounded-lg hover:bg-yellow-400 transition-colors shadow-lg">{bulkData.mode === 'single' ? '建立預約' : `自動產生 ${bulkData.weeks} 筆預約`}</button>
+                <button onClick={handleBulkSubmit} className="px-6 py-2 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400 transition-colors shadow-lg">{bulkData.mode === 'single' ? '建立預約' : `自動產生 ${bulkData.weeks} 筆預約`}</button>
               </div>
             </div>
           </div>
@@ -2615,7 +2640,7 @@ function App() {
             <div className="absolute top-4 left-6 h-0.5 bg-yellow-500 transition-all duration-300 -z-10" style={{ width: `${((step - 1) / 3) * 100}%`, maxWidth: 'calc(100% - 3rem)' }}></div>
             {stepsTitle.map((s, i) => (
               <div key={i} className="flex flex-col items-center w-1/4">
-                <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold shadow-md transition-colors duration-300 ${step > i + 1 || step === i + 1 ? 'bg-yellow-500 text-blue-950 ring-4 ring-blue-900' : 'bg-blue-900 text-blue-400 border-2 border-blue-700'}`}>
+                <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold shadow-md transition-colors duration-300 ${step > i + 1 || step === i + 1 ? 'bg-yellow-500 text-ink ring-4 ring-blue-900' : 'bg-blue-900 text-blue-400 border-2 border-blue-700'}`}>
                   {step > i + 1 ? <i className="fas fa-check text-[16px]"></i> : i + 1}
                 </div>
                 <span className={`text-xs mt-2 transition-colors duration-300 ${step === i + 1 ? 'text-yellow-400 font-bold' : 'text-blue-300'}`}>{s}</span>
@@ -2632,7 +2657,7 @@ function App() {
                 <h3 className="text-xl font-bold text-yellow-400 flex items-center"><i className="fas fa-calendar-alt mr-2 text-[22px]"></i> 選擇預約日期</h3>
               </div>
               <div className="bg-blue-900/50 p-4 rounded-xl border border-blue-800/50">
-                <input type="date" min={todayString} max={maxDateString} value={bookingData.date} onChange={(e) => setBookingData({ ...bookingData, date: e.target.value, times: [], court: [] })} className="w-full bg-blue-950 border-2 border-blue-700 rounded-xl p-4 text-xl text-white font-medium focus:outline-none focus:border-yellow-400 cursor-pointer shadow-inner [color-scheme:dark] transition-colors hover:border-blue-500" />
+                <input type="date" min={todayString} max={maxDateString} value={bookingData.date} onChange={(e) => setBookingData({ ...bookingData, date: e.target.value, times: [], court: [] })} className="w-full bg-blue-950 border-2 border-blue-700 rounded-xl p-4 text-xl text-white font-medium focus:outline-none focus:border-yellow-400 cursor-pointer shadow-inner transition-colors hover:border-blue-500" />
               </div>
               <div className="bg-blue-900/30 rounded-lg p-3 border-l-4 border-yellow-500">
                 <p className="text-sm text-blue-200 leading-relaxed">
@@ -2660,7 +2685,7 @@ function App() {
                   const disabled = t.isPast || fullyBooked;
                   const selected = bookingData.times.includes(t.value);
                   return (
-                    <button key={t.value} disabled={disabled} onClick={() => toggleTime(t.value)} className={`relative py-3 px-1 rounded-xl border-2 text-sm font-medium transition-all ${disabled ? 'bg-blue-950 border-blue-900 text-blue-600 cursor-not-allowed' : selected ? 'bg-yellow-500 border-yellow-400 text-blue-950 shadow-md' : 'bg-blue-900/60 border-blue-700 text-blue-100 hover:border-yellow-400 hover:text-yellow-400'}`}>
+                    <button key={t.value} disabled={disabled} onClick={() => toggleTime(t.value)} className={`relative py-3 px-1 rounded-xl border-2 text-sm font-medium transition-all ${disabled ? 'bg-blue-950 border-blue-900 text-blue-600 cursor-not-allowed' : selected ? 'bg-yellow-500 border-yellow-400 text-ink shadow-md' : 'bg-blue-900/60 border-blue-700 text-blue-100 hover:border-yellow-400 hover:text-yellow-400'}`}>
                       {t.label}
                       {fullyBooked && <span className="absolute inset-0 bg-blue-950/80 rounded-xl flex items-center justify-center text-xs font-bold text-red-400 border border-red-900/50 backdrop-blur-[1px]">時段已滿</span>}
                       {t.isPast && !fullyBooked && <span className="absolute inset-0 bg-blue-950/80 rounded-xl flex items-center justify-center text-xs font-bold text-blue-500 border border-blue-800 backdrop-blur-[1px]">已過去</span>}
@@ -2692,7 +2717,7 @@ function App() {
                   }
 
                   return (
-                    <button key={court} disabled={!available} onClick={() => toggleCourt(court)} className={`relative overflow-hidden py-6 rounded-2xl border-2 text-lg font-bold transition-all duration-200 ${!available ? 'bg-blue-950 border-blue-900 text-blue-600 cursor-not-allowed opacity-80' : selected ? 'bg-yellow-500 border-yellow-400 text-blue-950 shadow-[0_0_15px_rgba(234,179,8,0.3)] scale-[1.02]' : 'bg-blue-900/60 border-blue-700 text-white hover:border-yellow-500/50 hover:bg-blue-800'}`}>
+                    <button key={court} disabled={!available} onClick={() => toggleCourt(court)} className={`relative overflow-hidden py-6 rounded-2xl border-2 text-lg font-bold transition-all duration-200 ${!available ? 'bg-blue-950 border-blue-900 text-blue-600 cursor-not-allowed opacity-80' : selected ? 'bg-yellow-500 border-yellow-400 text-ink shadow-[0_0_15px_rgba(234,179,8,0.3)] scale-[1.02]' : 'bg-blue-900/60 border-blue-700 text-white hover:border-yellow-500/50 hover:bg-blue-800'}`}>
                       第 {court} 場地
                       {selected && <i className="fas fa-check-circle absolute top-2 right-2 text-blue-900 text-[18px]"></i>}
                       {!available && (
@@ -2775,11 +2800,11 @@ function App() {
           ) : <div></div>}
 
           {step < 4 ? (
-            <button onClick={() => setStep(step + 1)} disabled={!canProceed()} className="flex items-center px-6 py-3 rounded-xl bg-yellow-500 text-blue-950 font-bold hover:bg-yellow-400 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-lg shadow-yellow-500/20">
+            <button onClick={() => setStep(step + 1)} disabled={!canProceed()} className="flex items-center px-6 py-3 rounded-xl bg-yellow-500 text-ink font-bold hover:bg-yellow-400 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-lg shadow-yellow-500/20">
               下一步 <i className="fas fa-chevron-right text-[20px] ml-1"></i>
             </button>
           ) : (
-            <button onClick={handleSubmit} disabled={submitting || !bookingData.name.trim() || !isValidPhone(bookingData.phone) || !isValidTransferCode(bookingData.transferCode)} className="flex-1 ml-4 py-3 bg-yellow-500 text-blue-950 font-bold rounded-xl text-lg hover:bg-yellow-400 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-yellow-500/30 flex items-center justify-center">
+            <button onClick={handleSubmit} disabled={submitting || !bookingData.name.trim() || !isValidPhone(bookingData.phone) || !isValidTransferCode(bookingData.transferCode)} className="flex-1 ml-4 py-3 bg-yellow-500 text-ink font-bold rounded-xl text-lg hover:bg-yellow-400 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-yellow-500/30 flex items-center justify-center">
               {submitting ? '送出中…' : '送出預約表單'} <i className="fas fa-paper-plane ml-2 text-[18px]"></i>
             </button>
           )}
