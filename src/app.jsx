@@ -2816,7 +2816,7 @@ function App() {
                     <li>• 平日（週一～週五）：<b className="text-white">12:00～17:00</b></li>
                     <li>• 假日（週六、週日）：<b className="text-white">18:00～22:00</b></li>
                     <li>• 費用：學生 <b className="text-white">NT$130</b>、成人 <b className="text-white">NT$160</b></li>
-                    <li>• 直接到現場報到付費，不用線上預約</li>
+                    <li>• <b className="text-white">暢打報名請至社群預約</b>（不開放本網站線上預約）</li>
                   </ul>
                   <p className="text-xs text-blue-400 mt-1.5">暢打場地偶爾會因活動調整，當天狀況請看「場地狀況」中標示「暢打」的時段。</p>
                 </div>
