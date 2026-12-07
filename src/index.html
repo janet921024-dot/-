@@ -8,12 +8,12 @@
   <!-- Google Search Console 網站擁有權驗證 -->
   <meta name="google-site-verification" content="2K0PANBM_9H3waLohXALaMs1NdNTWK7A6MTi_Uhn7pA" />
 
-  <!-- 白天／黑夜模式：先套用上次的選擇（沒選過就跟手機或電腦的設定），避免畫面閃一下 -->
+  <!-- 白天／黑夜模式：先套用上次的選擇（沒選過就用黑夜模式），避免畫面閃一下 -->
   <script>
     (function () {
       var t = null;
       try { t = localStorage.getItem('champion-theme'); } catch (e) {}
-      if (t !== 'light' && t !== 'dark') t = window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      if (t !== 'light' && t !== 'dark') t = 'dark'; // 沒選過的人一律先用黑夜模式
       document.documentElement.setAttribute('data-theme', t);
     })();
   </script>
