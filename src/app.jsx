@@ -1567,6 +1567,22 @@ function App() {
     alert(`已取消「${name}」的 ${targets.length} 筆週期預約。`);
   };
 
+  // 刪除已經過去的預約紀錄（客人名單用）：只有主管理員；不會影響其他預約
+  const isExpiredUnconfirmed = (b) => !b.isConfirmed && isBookingOver(b);
+  const deleteRecords = async (records, message) => {
+    if (currentAdmin?.role !== 'main') { alert('只有主管理員可以刪除紀錄！'); return; }
+    if (records.length === 0) return;
+    if (!window.confirm(message)) return;
+    const ids = records.map(b => b.id);
+    for (let i = 0; i < ids.length; i += 100) {
+      const { error } = await db.from('bookings').delete().in('id', ids.slice(i, i + 100));
+      if (error) { alert(errorText(error)); refreshAll(); return; }
+    }
+    refreshAll();
+  };
+  const deleteRecord = (b) => deleteRecords([b],
+    `確定要刪除這筆紀錄嗎？\n\n${b.name}　${b.date}　第 ${b.court.join(', ')} 場　${b.times.map(displayTime).join('、')}\n${b.isConfirmed ? '已確認' : '待確認'}\n\n刪除後客人名單與財務報表都不會再算這筆，無法復原。`);
+
   const deleteBooking = async (id) => {
     if (currentAdmin?.role !== 'main') { alert('只有主管理員可以刪除預約！'); return; }
     if (!window.confirm('確定要刪除這筆預約嗎？刪除後該時段/場地將會釋出。')) return;
@@ -2260,7 +2276,18 @@ function App() {
                   <i className="fas fa-search absolute left-3 top-3 text-blue-400"></i>
                   <input id="customer-search" type="text" placeholder="輸入姓名或手機號碼搜尋..." value={customerSearch} onChange={e => setCustomerSearch(e.target.value)} className="w-full bg-blue-950 border border-blue-700 rounded-lg pl-10 pr-4 py-2 text-white focus:border-yellow-400 focus:outline-none placeholder-blue-600" />
                 </div>
-                <p className="text-xs text-blue-300">在那一列<b className="text-yellow-400">點兩下</b>，查看過去紀錄、標記爽約或設為教練</p>
+                <div className="flex flex-wrap items-center gap-3 sm:justify-end">
+                  <p className="text-xs text-blue-300">在那一列<b className="text-yellow-400">點兩下</b>，查看過去紀錄、標記爽約、刪除紀錄或設為教練</p>
+                  {currentAdmin?.role === 'main' && (() => {
+                    const expired = adminBookings.filter(isExpiredUnconfirmed);
+                    return expired.length > 0 && (
+                      <button onClick={() => deleteRecords(expired, `確定要刪除全部「時間已過、還沒確認」的預約嗎？\n\n共 ${expired.length} 筆，刪除後無法復原。\n（已確認的預約不受影響）`)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold border border-red-700 bg-red-900 text-red-200 hover:bg-red-600 hover:text-white transition-colors whitespace-nowrap">
+                        <i className="fas fa-trash-can mr-1"></i> 刪除全部過期未確認（{expired.length} 筆）
+                      </button>
+                    );
+                  })()}
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm text-blue-100 min-w-[720px]">
@@ -2310,6 +2337,9 @@ function App() {
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <p className="text-sm font-bold text-yellow-400">過去紀錄（含今天）· {history.length} 筆{upcomingCount > 0 && <span className="text-blue-300 font-normal">　另有 {upcomingCount} 筆之後的預約，在「預約列表」</span>}</p>
                                   <div className="flex flex-wrap gap-2">
+                                    {currentAdmin?.role === 'main' && history.some(isExpiredUnconfirmed) && (
+                                      <button onClick={() => deleteRecords(history.filter(isExpiredUnconfirmed), `確定要刪除「${c.name}」時間已過、還沒確認的預約嗎？\n\n共 ${history.filter(isExpiredUnconfirmed).length} 筆，刪除後無法復原。`)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-red-700 bg-red-900 text-red-200 hover:bg-red-600 hover:text-white transition-colors">刪除過期未確認（{history.filter(isExpiredUnconfirmed).length} 筆）</button>
+                                    )}
                                     {c.kind === 'bulk' && currentAdmin?.role === 'main' && upcomingCount > 0 && (
                                       <button onClick={() => cancelSeries(c.name)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-red-700 bg-red-900 text-red-200 hover:bg-red-600 hover:text-white transition-colors">整批取消之後的預約</button>
                                     )}
@@ -2327,14 +2357,21 @@ function App() {
                                         <span className="font-medium text-white">{b.date}</span>
                                         <span className="text-blue-300">第 {b.court.join(', ')} 場地</span>
                                         {b.times.map(t => <span key={t} className="bg-blue-800 border border-blue-700 text-yellow-300 px-2 py-0.5 rounded text-xs whitespace-nowrap">{displayTime(t)}</span>)}
-                                        <span className={`text-xs font-bold ${b.isConfirmed ? 'text-green-400' : 'text-yellow-400'}`}>{b.isConfirmed ? '已確認' : '待確認'}</span>
+                                        {isExpiredUnconfirmed(b)
+                                          ? <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-red-900 text-red-300 border border-red-700">過期未確認</span>
+                                          : <span className={`text-xs font-bold ${b.isConfirmed ? 'text-green-400' : 'text-yellow-400'}`}>{b.isConfirmed ? '已確認' : '待確認'}</span>}
                                         {b.transferCode && <span className="text-xs font-mono text-blue-400">後五碼 {b.transferCode}</span>}
                                       </div>
-                                      {canMark ? (
-                                        <button onClick={() => toggleNoShow(b.id)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${b.noShow ? 'bg-red-500 border-red-400 text-white hover:bg-red-400' : 'bg-blue-900 border-blue-600 text-blue-200 hover:border-red-400 hover:text-red-300'}`}>
-                                          {b.noShow ? '已標記爽約（點此取消）' : '標記爽約'}
-                                        </button>
-                                      ) : <span className="text-xs text-blue-500">尚未到預約日</span>}
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        {canMark ? (
+                                          <button onClick={() => toggleNoShow(b.id)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${b.noShow ? 'bg-red-500 border-red-400 text-white hover:bg-red-400' : 'bg-blue-900 border-blue-600 text-blue-200 hover:border-red-400 hover:text-red-300'}`}>
+                                            {b.noShow ? '已標記爽約（點此取消）' : '標記爽約'}
+                                          </button>
+                                        ) : <span className="text-xs text-blue-500">尚未到預約日</span>}
+                                        {currentAdmin?.role === 'main' && (
+                                          <button onClick={() => deleteRecord(b)} aria-label={`刪除 ${b.date} 的紀錄`} title="刪除這筆紀錄" className="px-3 py-1.5 rounded-lg text-xs font-bold border border-red-700 bg-red-900 text-red-200 hover:bg-red-600 hover:text-white transition-colors"><i className="fas fa-trash-can mr-1"></i>刪除</button>
+                                        )}
+                                      </div>
                                     </div>
                                   );
                                 })}
