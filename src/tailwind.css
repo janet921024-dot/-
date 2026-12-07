@@ -92,9 +92,9 @@
   --c-blue-300: 91 82 71;
   --c-blue-400: 117 105 90;
   --c-blue-500: 165 152 128;
-  --c-blue-600: 200 187 165;
-  --c-blue-700: 221 211 194;
-  --c-blue-800: 236 229 216;
+  --c-blue-600: 169 154 127;
+  --c-blue-700: 197 182 157;
+  --c-blue-800: 221 210 191;
   --c-blue-900: 247 243 236;
   --c-blue-950: 255 255 255;
   --c-red-50: 69 10 10;
@@ -166,6 +166,12 @@
 /* 白天模式：重點色 500 是按鈕底色，當文字時改深一點；按鈕滑過時稍微變淺 */
 :root[data-theme="light"] .text-yellow-500 { color: rgb(86 112 76); }
 :root[data-theme="light"] .hover\:bg-yellow-400:hover { background-color: rgb(107 135 96); }
+/* 白天模式：標題不要陰影（看起來會暈開）；匯款帳號用深色字 */
+:root[data-theme="light"] .drop-shadow-md { --tw-drop-shadow: drop-shadow(0 0 #0000); filter: none; }
+:root[data-theme="light"] .account-number { color: rgb(var(--c-white)); }
+/* 白天模式：半透明的框線在淺色底上太淡，改成不透明，方框比較明顯 */
+:root[data-theme="light"] .border-blue-700\/50 { border-color: rgb(var(--c-blue-700)); }
+:root[data-theme="light"] .border-blue-800\/50, :root[data-theme="light"] .border-blue-800\/60 { border-color: rgb(var(--c-blue-800)); }
 
 body { background-color: var(--page-bg); }
 .custom-scrollbar::-webkit-scrollbar-track { background: var(--scroll-track); }

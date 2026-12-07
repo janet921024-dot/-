@@ -2837,10 +2837,10 @@ function App() {
                 </h4>
                 <div className="text-sm text-blue-200 space-y-1.5">
                   <p>銀行代碼：<span className="text-white font-bold text-base ml-1">{shop.bankCode} ({shop.bankName})</span></p>
-                  <p>轉入帳號：<span className="text-yellow-400 font-bold tracking-widest text-lg ml-1 break-all">{shop.accountNumber}</span></p>
+                  <p>轉入帳號：<span className="account-number text-yellow-400 font-bold tracking-widest text-lg ml-1 break-all">{shop.accountNumber}</span></p>
                   <div className="text-sm text-blue-100 mt-2 border-t border-blue-800/50 pt-2 bg-blue-950/50 p-3 rounded-lg border border-blue-800">
                     <div className="flex justify-between items-center">
-                      <span>本次應付訂金：</span>
+                      <span>本次應付<strong className="font-bold text-white">訂金</strong>：</span>
                       <span className="text-xl font-bold text-red-400">NT$ {bookingData.court.length * bookingData.times.length * 100}</span>
                     </div>
                     <p className="text-xs text-blue-400 mt-1 text-right">
