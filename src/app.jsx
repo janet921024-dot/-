@@ -104,12 +104,22 @@ const INCOME_CATEGORIES = [
   { key: 'deposit', label: '線上訂金', color: '#e24d8b' },
   { key: 'openplay', label: '暢打', color: '#0aac23' },
   { key: 'goods', label: '用品', color: '#9887ef' },
+  { key: 'drinks', label: '飲料', color: '#13a3b4' }, // 深藍與白色背景都通過檢查
 ];
 // 暢打分學生、成人（預設單價，可在登記時修改；每天的紀錄保留當天單價）
 const OPEN_PLAY_TYPES = [
-  { key: 'student', label: '學生', defaultPrice: 130 },
-  { key: 'adult', label: '成人', defaultPrice: 160 },
+  { key: 'student', label: '學生', defaultPrice: 130, count: 'people', unit: '人' },
+  { key: 'adult', label: '成人', defaultPrice: 160, count: 'people', unit: '人' },
 ];
+// 飲料（預設單價，可在登記時修改；對應 daily_income 的 *_qty、*_price，見 supabase/012_drinks.sql）
+const DRINK_TYPES = [
+  { key: 'big_water', label: '大水', defaultPrice: 25, count: 'qty', unit: '瓶' },
+  { key: 'small_water', label: '小水', defaultPrice: 15, count: 'qty', unit: '瓶' },
+  { key: 'other_drink', label: '其他', defaultPrice: 25, count: 'qty', unit: '份' },
+];
+// 用 ＋／－ 計數的項目（暢打人數、飲料數量）
+const COUNTED_TYPES = [...OPEN_PLAY_TYPES, ...DRINK_TYPES];
+const rowCount = (r, t) => r[`${t.key}_${t.count}`] || 0;
 // 羽球用品分類（對應 goods_items.category，見 supabase/011_goods_items.sql）
 const GOODS_TYPES = [
   { key: 'shoes', label: '球鞋' },
@@ -118,7 +128,10 @@ const GOODS_TYPES = [
   { key: 'shuttle', label: '羽毛球' },
   { key: 'other', label: '其他' },
 ];
-const rowOpenPlay = (r) => OPEN_PLAY_TYPES.reduce((s, t) => s + (r[`${t.key}_people`] || 0) * (r[`${t.key}_price`] || 0), 0);
+const rowSum = (types, r) => types.reduce((s, t) => s + rowCount(r, t) * (r[`${t.key}_price`] || 0), 0);
+const rowOpenPlay = (r) => rowSum(OPEN_PLAY_TYPES, r);
+const rowDrinks = (r) => rowSum(DRINK_TYPES, r);
+const INCOME_DRAFT_KEY = 'champion-income-draft'; // 還沒儲存的登記暫存在這台裝置
 const itemsTotal = (items) => (items || []).reduce((s, it) => s + it.quantity * it.unit_price, 0);
 const goodsLabel = (key) => (GOODS_TYPES.find(g => g.key === key) || GOODS_TYPES[GOODS_TYPES.length - 1]).label;
 // 資料庫還沒執行 011_goods_items.sql 時的錯誤（找不到函式或資料表）
@@ -324,20 +337,34 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
   const [mode, setMode] = useState('month'); // 'month' 單月、'year' 全年
   const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() + 1 }; });
 
-  // ---- 每日收入登記（暢打、用品）----
+  // ---- 每日收入登記（暢打、飲料、用品）----
   const [incomeRows, setIncomeRows] = useState({}); // { 'YYYY-MM-DD': row }
   const [goodsByDate, setGoodsByDate] = useState({}); // { 'YYYY-MM-DD': [商品, ...] }
   const [incomeMissing, setIncomeMissing] = useState(''); // 需要執行的 SQL 檔名
-  const defaultPrices = Object.fromEntries(OPEN_PLAY_TYPES.map(t => [`${t.key}Price`, String(t.defaultPrice)]));
+  const defaultPrices = Object.fromEntries(COUNTED_TYPES.map(t => [`${t.key}Price`, String(t.defaultPrice)]));
   let itemKey = 0;
   const newItem = (it = {}) => ({ k: `${Date.now()}-${itemKey++}-${Math.random()}`, category: 'shuttle', name: '', qty: '1', price: '', ...it });
   const emptyEntry = (date, prices = defaultPrices) => ({
     date, note: '', ...prices,
-    ...Object.fromEntries(OPEN_PLAY_TYPES.map(t => [`${t.key}People`, ''])),
+    ...Object.fromEntries(COUNTED_TYPES.map(t => [`${t.key}Count`, 0])),
     items: [newItem()],
   });
-  const pricesOf = (e) => Object.fromEntries(OPEN_PLAY_TYPES.map(t => [`${t.key}Price`, e[`${t.key}Price`]]));
+  const pricesOf = (e) => Object.fromEntries(COUNTED_TYPES.map(t => [`${t.key}Price`, e[`${t.key}Price`]]));
   const [entry, setEntry] = useState(() => emptyEntry(todayString));
+  // dirty：畫面上有還沒儲存的修改（用來暫存、提醒，也避免讀到資料時蓋掉正在輸入的數字）
+  const [dirty, setDirty] = useState(false);
+  const change = (fn) => { setDirty(true); setEntry(fn); };
+  const clearDraft = () => { try { localStorage.removeItem(INCOME_DRAFT_KEY); } catch (e) { /* 存不了就算了 */ } };
+  useEffect(() => {
+    if (!dirty) return;
+    try { localStorage.setItem(INCOME_DRAFT_KEY, JSON.stringify(entry)); } catch (e) { /* 無痕模式等情況存不了 */ }
+  }, [entry, dirty]);
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
   const [entryBusy, setEntryBusy] = useState(false);
   const [entryNotice, setEntryNotice] = useState('');
 
@@ -351,7 +378,8 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
     ]);
     if (inc.error) { setIncomeMissing(/daily_income/.test(inc.error.message || '') ? '009_daily_income.sql、010_income_categories.sql、011_goods_items.sql' : ''); return; }
     const oldShape = inc.data.length > 0 && ('shoes_sales' in inc.data[0] || !('adult_people' in inc.data[0]));
-    setIncomeMissing(items.error || oldShape ? '011_goods_items.sql' : '');
+    const noDrinks = inc.data.length > 0 && !('big_water_qty' in inc.data[0]);
+    setIncomeMissing(items.error || oldShape ? '011_goods_items.sql 與 012_drinks.sql' : noDrinks ? '012_drinks.sql' : '');
     const outside = (obj) => Object.fromEntries(Object.entries(obj).filter(([d]) => d < from || d > to));
     setIncomeRows(prev => ({ ...outside(prev), ...Object.fromEntries(inc.data.map(r => [r.date, r])) }));
     setGoodsByDate(prev => {
@@ -363,27 +391,45 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
   const loadYear = (year) => loadRange(`${year}-01-01`, `${year}-12-31`);
   useEffect(() => { loadYear(cursor.y); }, [cursor.y]);
   useEffect(() => { loadRange(trendStart, todayString); }, []);
-  // 學生、成人單價沿用最近一次登記的金額（改價格後就會一直用新價格）
   useEffect(() => {
-    db.from('daily_income').select('student_price, adult_price').order('date', { ascending: false }).limit(1).maybeSingle()
+    // 上次有沒儲存的登記（例如不小心關掉頁面）：先恢復
+    let draft = null;
+    try { draft = JSON.parse(localStorage.getItem(INCOME_DRAFT_KEY) || 'null'); } catch (e) { draft = null; }
+    if (draft && draft.date && Array.isArray(draft.items)) {
+      setEntry({ ...emptyEntry(draft.date), ...draft, items: draft.items.length ? draft.items.map(it => newItem(it)) : [newItem()] });
+      setDirty(true);
+      setEntryNotice(`已恢復 ${draft.date} 還沒儲存的登記，確認後請按「儲存」`);
+      return;
+    }
+    // 單價沿用最近一次登記的金額（改價格後就會一直用新價格）
+    db.from('daily_income').select('*').order('date', { ascending: false }).limit(1).maybeSingle()
       .then(({ data }) => {
-        if (data && 'adult_price' in data) setEntry(e => ({ ...e, studentPrice: String(data.student_price), adultPrice: String(data.adult_price) }));
+        if (!data) return;
+        const prices = Object.fromEntries(COUNTED_TYPES.filter(t => `${t.key}_price` in data).map(t => [`${t.key}Price`, String(data[`${t.key}_price`])]));
+        setEntry(e => ({ ...e, ...prices }));
       });
   }, []);
 
-  const editEntry = (row) => {
+  const editEntry = (row, quiet = false) => {
     const items = (goodsByDate[row.date] || []).map(it => newItem({ category: it.category, name: it.item_name, qty: String(it.quantity), price: String(it.unit_price) }));
     setEntry({
       date: row.date, note: row.note || '',
-      ...Object.fromEntries(OPEN_PLAY_TYPES.flatMap(t => [[`${t.key}People`, String(row[`${t.key}_people`] ?? '')], [`${t.key}Price`, String(row[`${t.key}_price`] ?? t.defaultPrice)]])),
+      ...Object.fromEntries(COUNTED_TYPES.flatMap(t => [[`${t.key}Count`, rowCount(row, t)], [`${t.key}Price`, String(row[`${t.key}_price`] ?? t.defaultPrice)]])),
       items: items.length ? items : [newItem()],
     });
-    setEntryNotice(`正在修改 ${row.date} 的登記`);
+    setDirty(false);
+    clearDraft();
+    if (!quiet) setEntryNotice(`正在修改 ${row.date} 的登記`);
   };
+  // 這一天已經登記過、畫面上也沒有正在改的數字：顯示已儲存的內容，按 ＋ 就接著往上加
+  useEffect(() => {
+    if (!dirty && incomeRows[entry.date]) editEntry(incomeRows[entry.date], true);
+  }, [incomeRows, goodsByDate]);
+  const stepCount = (t, d) => change(e => ({ ...e, [`${t.key}Count`]: Math.min(1000, Math.max(0, (Number(e[`${t.key}Count`]) || 0) + d)) }));
   // 商品列
-  const setItem = (k, patch) => setEntry(e => ({ ...e, items: e.items.map(it => (it.k === k ? { ...it, ...patch } : it)) }));
-  const addItem = () => setEntry(e => ({ ...e, items: [...e.items, newItem({ category: e.items.length ? e.items[e.items.length - 1].category : 'shuttle' })] }));
-  const removeItem = (k) => setEntry(e => ({ ...e, items: e.items.length > 1 ? e.items.filter(it => it.k !== k) : [newItem()] }));
+  const setItem = (k, patch) => change(e => ({ ...e, items: e.items.map(it => (it.k === k ? { ...it, ...patch } : it)) }));
+  const addItem = () => change(e => ({ ...e, items: [...e.items, newItem({ category: e.items.length ? e.items[e.items.length - 1].category : 'shuttle' })] }));
+  const removeItem = (k) => change(e => ({ ...e, items: e.items.length > 1 ? e.items.filter(it => it.k !== k) : [newItem()] }));
   // 以前賣過的商品：輸入名稱時可以選，並帶入上次的分類與單價
   const knownItems = {};
   Object.keys(goodsByDate).sort().forEach(d => goodsByDate[d].forEach(it => { knownItems[it.item_name] = it; }));
@@ -392,9 +438,10 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
     setItem(it.k, known && it.price === '' ? { name, category: known.category, price: String(known.unit_price) } : { name });
   };
   const pickDate = (date) => {
+    if (dirty && !window.confirm(`${entry.date} 的登記還沒儲存，要換日期嗎？（沒儲存的數字會不見）`)) return;
     const row = incomeRows[date];
     if (row) editEntry(row);
-    else { setEntry(e => emptyEntry(date, pricesOf(e))); setEntryNotice(''); }
+    else { setEntry(e => emptyEntry(date, pricesOf(e))); setDirty(false); clearDraft(); setEntryNotice(''); }
   };
   const toInt = (v) => (String(v).trim() === '' ? 0 : Number(v));
   // 有填名稱或單價的商品列才算（數量預設 1，不算有填）
@@ -403,8 +450,8 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
     e.preventDefault();
     if (!entry.date) { setEntryNotice('請選擇日期'); return; }
     const record = { date: entry.date, note: entry.note.trim().slice(0, 200) };
-    OPEN_PLAY_TYPES.forEach(t => { record[`${t.key}_people`] = toInt(entry[`${t.key}People`]); record[`${t.key}_price`] = toInt(entry[`${t.key}Price`]); });
-    if (OPEN_PLAY_TYPES.some(t => record[`${t.key}_people`] > 1000 || record[`${t.key}_price`] > 10000)) { setEntryNotice('暢打人數或單價太大了，請再確認一次'); return; }
+    COUNTED_TYPES.forEach(t => { record[`${t.key}_${t.count}`] = toInt(entry[`${t.key}Count`]); record[`${t.key}_price`] = toInt(entry[`${t.key}Price`]); });
+    if (COUNTED_TYPES.some(t => record[`${t.key}_${t.count}`] > 1000 || record[`${t.key}_price`] > 10000)) { setEntryNotice('暢打、飲料的數量或單價太大了，請再確認一次'); return; }
     const items = [];
     for (const [i, it] of filledItems.entries()) {
       const n = `第 ${i + 1} 項商品`;
@@ -420,18 +467,22 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
     const { error } = await db.rpc('save_daily_income', {
       p_date: record.date, p_student_people: record.student_people, p_student_price: record.student_price,
       p_adult_people: record.adult_people, p_adult_price: record.adult_price, p_note: record.note, p_items: items,
+      ...Object.fromEntries(DRINK_TYPES.flatMap(t => [[`p_${t.key}_qty`, record[`${t.key}_qty`]], [`p_${t.key}_price`, record[`${t.key}_price`]]])),
     });
     setEntryBusy(false);
-    if (error) { setEntryNotice(isIncomeSchemaError(error) ? '資料庫還沒有商品登記功能，請先在 Supabase 執行 011_goods_items.sql' : errorText(error)); return; }
-    setEntryNotice(`已儲存 ${entry.date}：暢打 ${money(rowOpenPlay(record))}（學生 ${record.student_people} 人、成人 ${record.adult_people} 人），用品 ${items.length} 項 ${money(itemsTotal(items))}`);
+    if (error) { setEntryNotice(isIncomeSchemaError(error) ? '資料庫還沒有飲料登記功能，請先在 Supabase 執行 012_drinks.sql' : errorText(error)); return; }
+    setEntryNotice(`已儲存 ${entry.date}：暢打 ${money(rowOpenPlay(record))}（學生 ${record.student_people} 人、成人 ${record.adult_people} 人），飲料 ${money(rowDrinks(record))}，用品 ${items.length} 項 ${money(itemsTotal(items))}`);
+    // 儲存後畫面維持這一天的數字，之後可以繼續按 ＋ 往上加
+    setDirty(false);
+    clearDraft();
     loadYear(Number(entry.date.slice(0, 4)));
-    setEntry(emptyEntry(entry.date, pricesOf(entry)));
   };
   const deleteEntry = async (date) => {
-    if (!window.confirm(`確定要刪除 ${date} 的暢打與用品登記嗎？（不會影響任何預約）`)) return;
+    if (!window.confirm(`確定要刪除 ${date} 的暢打、飲料與用品登記嗎？（不會影響任何預約）`)) return;
     const { error } = await db.rpc('delete_daily_income', { p_date: date });
     if (error) { alert(isIncomeSchemaError(error) ? '資料庫還沒有商品登記功能，請先在 Supabase 執行 011_goods_items.sql' : errorText(error)); return; }
     setEntryNotice(`已刪除 ${date} 的登記`);
+    if (date === entry.date) { setEntry(e => emptyEntry(date, pricesOf(e))); setDirty(false); clearDraft(); }
     loadYear(Number(date.slice(0, 4)));
   };
 
@@ -491,16 +542,22 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
     if (b.transferCode && b.isConfirmed) people[who].deposit += h * DEPOSIT_PER_COURT_HOUR;
   });
 
-  let openPlayIncome = 0, goodsIncome = 0, goodsQty = 0;
+  let openPlayIncome = 0, goodsIncome = 0, goodsQty = 0, drinksIncome = 0;
+  const drinksBy = Object.fromEntries(DRINK_TYPES.map(t => [t.key, { qty: 0, income: 0 }]));
   const openPlayBy = Object.fromEntries(OPEN_PLAY_TYPES.map(t => [t.key, { people: 0, income: 0 }]));
   incomeInPeriod.forEach(r => {
     OPEN_PLAY_TYPES.forEach(t => {
       openPlayBy[t.key].people += r[`${t.key}_people`] || 0;
       openPlayBy[t.key].income += (r[`${t.key}_people`] || 0) * (r[`${t.key}_price`] || 0);
     });
-    const op = rowOpenPlay(r);
+    DRINK_TYPES.forEach(t => {
+      drinksBy[t.key].qty += rowCount(r, t);
+      drinksBy[t.key].income += rowCount(r, t) * (r[`${t.key}_price`] || 0);
+    });
+    const op = rowOpenPlay(r), dr = rowDrinks(r);
     openPlayIncome += op;
-    if (incomeSeries[bucketOf(r.date)]) incomeSeries[bucketOf(r.date)].openplay += op;
+    drinksIncome += dr;
+    if (incomeSeries[bucketOf(r.date)]) { incomeSeries[bucketOf(r.date)].openplay += op; incomeSeries[bucketOf(r.date)].drinks += dr; }
   });
   // 用品：逐項商品
   const goodsBy = Object.fromEntries(GOODS_TYPES.map(g => [g.key, 0]));
@@ -519,7 +576,8 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
   });
   const topProducts = Object.values(products).sort((a, b) => b.income - a.income || b.qty - a.qty).slice(0, 10);
   const openPlayPeople = OPEN_PLAY_TYPES.reduce((s, t) => s + openPlayBy[t.key].people, 0);
-  const totalIncome = depositConfirmed + openPlayIncome + goodsIncome;
+  const drinksQty = DRINK_TYPES.reduce((s, t) => s + drinksBy[t.key].qty, 0);
+  const totalIncome = depositConfirmed + openPlayIncome + goodsIncome + drinksIncome;
 
   // ---- 收入趨勢（近一週每天、近一年每月），不受上面選的期間影響 ----
   const [trendMode, setTrendMode] = useState('week');
@@ -539,12 +597,12 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
         pts.push({ id, label: d.getMonth() === 0 || i === 11 ? `${d.getFullYear() % 100}年${d.getMonth() + 1}月` : `${d.getMonth() + 1}月`, title: `${d.getFullYear()} 年 ${d.getMonth() + 1} 月` });
       }
     }
-    const byId = Object.fromEntries(pts.map(p => [p.id, Object.assign(p, { deposit: 0, openplay: 0, goods: 0 })]));
+    const byId = Object.fromEntries(pts.map(p => [p.id, Object.assign(p, { deposit: 0, openplay: 0, goods: 0, drinks: 0 })]));
     const keyOf = (date) => (trendMode === 'week' ? date : date.slice(0, 7));
     bookings.forEach(b => { const p = byId[keyOf(b.date)]; if (p && b.transferCode && b.isConfirmed) p.deposit += courtHours(b) * DEPOSIT_PER_COURT_HOUR; });
-    Object.values(incomeRows).forEach(r => { const p = byId[keyOf(r.date)]; if (p) p.openplay += rowOpenPlay(r); });
+    Object.values(incomeRows).forEach(r => { const p = byId[keyOf(r.date)]; if (p) { p.openplay += rowOpenPlay(r); p.drinks += rowDrinks(r); } });
     Object.entries(goodsByDate).forEach(([d, list]) => { const p = byId[keyOf(d)]; if (p) p.goods += itemsTotal(list); });
-    pts.forEach(p => { p.total = p.deposit + p.openplay + p.goods; });
+    pts.forEach(p => { p.total = p.deposit + p.openplay + p.goods + p.drinks; });
     return pts;
   })();
 
@@ -576,13 +634,13 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
         h, b.transferCode ? h * DEPOSIT_PER_COURT_HOUR : 0, b.isConfirmed ? '已確認' : '待確認', b.noShow ? '是' : '']);
     });
     rows.push([]);
-    rows.push(['日期', ...OPEN_PLAY_TYPES.flatMap(t => [`${t.label}人數`, `${t.label}單價`]), '暢打收入', '用品合計', '備註']);
-    [...incomeInPeriod].reverse().forEach(r => rows.push([r.date, ...OPEN_PLAY_TYPES.flatMap(t => [r[`${t.key}_people`] || 0, r[`${t.key}_price`] || 0]), rowOpenPlay(r), itemsTotal(goodsByDate[r.date]), r.note || '']));
+    rows.push(['日期', ...OPEN_PLAY_TYPES.flatMap(t => [`${t.label}人數`, `${t.label}單價`]), '暢打收入', ...DRINK_TYPES.flatMap(t => [`${t.label}數量`, `${t.label}單價`]), '飲料收入', '用品合計', '備註']);
+    [...incomeInPeriod].reverse().forEach(r => rows.push([r.date, ...OPEN_PLAY_TYPES.flatMap(t => [rowCount(r, t), r[`${t.key}_price`] || 0]), rowOpenPlay(r), ...DRINK_TYPES.flatMap(t => [rowCount(r, t), r[`${t.key}_price`] || 0]), rowDrinks(r), itemsTotal(goodsByDate[r.date]), r.note || '']));
     rows.push([]);
     rows.push(['日期', '分類', '商品名稱', '數量', '單價', '小計']);
     itemsInPeriod.forEach(it => rows.push([it.date, goodsLabel(it.category), it.item_name, it.quantity, it.unit_price, it.quantity * it.unit_price]));
     rows.push([]);
-    rows.push(['合計', '線上訂金（已確認）', depositConfirmed, '暢打收入', openPlayIncome, '用品銷售', goodsIncome, '總收入', totalIncome]);
+    rows.push(['合計', '線上訂金（已確認）', depositConfirmed, '暢打收入', openPlayIncome, '用品銷售', goodsIncome, '飲料銷售', drinksIncome, '總收入', totalIncome]);
     const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
     const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
@@ -595,9 +653,10 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
   };
 
   const incomeTiles = [
-    { label: '總收入', value: money(totalIncome), note: '線上訂金＋暢打＋用品', hero: true },
+    { label: '總收入', value: money(totalIncome), note: '線上訂金＋暢打＋飲料＋用品', hero: true },
     { label: '線上訂金（已確認）', value: money(depositConfirmed), note: `待確認 ${money(depositPending)}` },
     { label: '暢打收入', value: money(openPlayIncome), note: `${OPEN_PLAY_TYPES.map(t => `${t.label} ${openPlayBy[t.key].people}`).join(' · ')} 人次` },
+    { label: '飲料銷售', value: money(drinksIncome), note: `${DRINK_TYPES.map(t => `${t.label} ${drinksBy[t.key].qty}`).join(' · ')}` },
     { label: '用品銷售', value: money(goodsIncome), note: `${goodsQty} 件 · ${new Set(itemsInPeriod.map(it => it.date)).size} 天` },
   ];
   const courtTiles = [
@@ -606,7 +665,7 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
     { label: '爽約', value: `${noShows} 筆`, note: pastCount ? `已過去 ${pastCount} 筆中 ${Math.round((noShows / pastCount) * 100)}%` : '尚無已過去的預約' },
   ];
   const tile = (t) => (
-    <div key={t.label} className={`rounded-2xl border p-4 ${t.hero ? 'bg-blue-900 border-yellow-500/60' : 'bg-blue-950 border-blue-800'}`}>
+    <div key={t.label} className={`rounded-2xl border p-4 ${t.hero ? 'bg-blue-900 border-yellow-500/60 col-span-2 lg:col-span-1' : 'bg-blue-950 border-blue-800'}`}>
       <p className={`text-xs font-bold tracking-wide ${t.hero ? 'text-yellow-400' : 'text-blue-300'}`}>{t.label}</p>
       <p className={`${t.value.length > 10 ? 'text-lg' : 'text-xl'} sm:text-2xl font-extrabold text-white mt-1 tabular-nums whitespace-nowrap`}>{t.value}</p>
       <p className="text-xs text-blue-400 mt-1">{t.note}</p>
@@ -615,7 +674,40 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
   const fieldCls = 'w-full bg-blue-900 border border-blue-700 rounded-lg p-2.5 text-white tabular-nums focus:outline-none focus:border-yellow-400';
   // 預覽：有不是 0 以上整數的欄位時顯示「—」
   const previewMoney = (n) => (Number.isInteger(n) && n >= 0 ? money(n) : '—');
-  const entryOpenPlay = OPEN_PLAY_TYPES.reduce((s, t) => s + toInt(entry[`${t.key}People`]) * toInt(entry[`${t.key}Price`]), 0);
+  const entrySum = (types) => types.reduce((s, t) => s + toInt(entry[`${t.key}Count`]) * toInt(entry[`${t.key}Price`]), 0);
+  const entryOpenPlay = entrySum(OPEN_PLAY_TYPES);
+  const entryDrinks = entrySum(DRINK_TYPES);
+  // ＋／－ 計數（暢打人數、飲料數量）：不用打字，每收一次錢就按一下 ＋
+  const counterFieldset = (title, types, hint) => (
+    <fieldset className="border border-blue-800 rounded-xl p-3">
+      <legend className="px-1 text-sm font-bold text-white">{title}</legend>
+      <div className="divide-y divide-blue-800/60">
+        {types.map(t => {
+          const n = Number(entry[`${t.key}Count`]) || 0;
+          return (
+            <div key={t.key} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5">
+              <span className="w-10 text-sm font-bold text-blue-100">{t.label}</span>
+              <div className="flex items-center">
+                <button type="button" onClick={() => stepCount(t, -1)} disabled={n === 0} aria-label={`${t.label}減 1`} className="w-11 h-11 rounded-l-lg bg-blue-900 border border-blue-700 text-blue-200 hover:bg-blue-800 disabled:opacity-40"><i className="fas fa-minus"></i></button>
+                <output id={`income-${t.key}-count`} aria-live="polite" aria-label={`${t.label}${t.unit === '人' ? '人數' : '數量'}`} className="w-14 h-11 flex items-center justify-center border-y border-blue-700 bg-blue-950 text-xl font-extrabold text-white tabular-nums">{n}</output>
+                <button type="button" onClick={() => stepCount(t, 1)} disabled={n >= 1000} aria-label={`${t.label}加 1`} className="w-11 h-11 rounded-r-lg bg-yellow-500 text-ink hover:bg-yellow-400 disabled:opacity-40"><i className="fas fa-plus"></i></button>
+              </div>
+              <span className="ml-auto sm:order-last text-sm text-white font-bold tabular-nums whitespace-nowrap">{money(n * toInt(entry[`${t.key}Price`]))}</span>
+              {/* 手機：單價放第二行；電腦：同一行 */}
+              <div className="basis-full sm:basis-auto flex items-center gap-2 pl-[3.25rem] sm:pl-0">
+                <span className="text-sm text-blue-300 whitespace-nowrap">{t.unit} × 單價</span>
+                <div className="w-20">
+                  {numField({ id: `income-${t.key}-price`, 'aria-label': `${t.label}單價（元）`, placeholder: '0', 'data-max': 5, value: entry[`${t.key}Price`], onChange: v => change(en => ({ ...en, [`${t.key}Price`]: v })) })}
+                </div>
+                <span className="text-sm text-blue-300">元</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <p className="text-xs text-blue-400 mt-2">{hint}</p>
+    </fieldset>
+  );
   const entryGoods = filledItems.reduce((s, it) => s + toInt(it.qty) * toInt(it.price), 0);
   const numField = (props) => <input type="text" inputMode="numeric" autoComplete="off" {...props} onChange={e => props.onChange(digitsOnly(e.target.value, props['data-max'] || 7))} className={`${fieldCls} ${props.className || ''}`} />;
 
@@ -640,34 +732,17 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
       {/* 每日收入登記 */}
       <form onSubmit={saveEntry} className="bg-blue-950 rounded-2xl border border-blue-800 p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h4 className="text-white font-bold"><i className="fas fa-pen-to-square text-yellow-500 mr-2"></i>每日收入登記（暢打、羽球用品）</h4>
-          <p className="text-xs text-blue-400">同一天再登記一次會覆蓋原本的數字</p>
+          <h4 className="text-white font-bold"><i className="fas fa-pen-to-square text-yellow-500 mr-2"></i>每日收入登記（暢打、飲料、羽球用品）</h4>
+          <p className="text-xs text-blue-400">同一天會接著已儲存的數字往上加，按儲存後更新</p>
         </div>
         {incomeMissing && <p className="text-sm text-yellow-300 bg-yellow-500/10 border border-yellow-500/30 rounded-lg p-3">資料庫還沒有完整的登記功能，請先在 Supabase 執行 {incomeMissing}。</p>}
         <div className="max-w-xs">
           <label htmlFor="income-date" className="block text-xs text-blue-300 mb-1">日期</label>
           <input id="income-date" type="date" max={todayString} value={entry.date} onChange={e => pickDate(e.target.value)} className={`${fieldCls}`} />
         </div>
-        <fieldset className="border border-blue-800 rounded-xl p-3">
-          <legend className="px-1 text-sm font-bold text-white">暢打</legend>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {OPEN_PLAY_TYPES.map(t => (
-              <div key={t.key} className="grid grid-cols-[3rem_1fr_auto_1fr] items-end gap-2">
-                <span className="pb-2.5 text-sm font-bold text-blue-100">{t.label}</span>
-                <div>
-                  <label htmlFor={`income-${t.key}-people`} className="block text-xs text-blue-300 mb-1">人數</label>
-                  {numField({ id: `income-${t.key}-people`, placeholder: '0', 'data-max': 4, value: entry[`${t.key}People`], onChange: v => setEntry(en => ({ ...en, [`${t.key}People`]: v })) })}
-                </div>
-                <span className="pb-2.5 text-blue-400">×</span>
-                <div>
-                  <label htmlFor={`income-${t.key}-price`} className="block text-xs text-blue-300 mb-1">單價（元）</label>
-                  {numField({ id: `income-${t.key}-price`, placeholder: '0', 'data-max': 5, value: entry[`${t.key}Price`], onChange: v => setEntry(en => ({ ...en, [`${t.key}Price`]: v })) })}
-                </div>
-              </div>
-            ))}
-          </div>
-          <p className="text-xs text-blue-400 mt-2">單價會沿用上次登記的金額；改價格時直接修改，之後就會用新價格，以前的紀錄不受影響。</p>
-        </fieldset>
+        {dirty && <p className="text-xs font-bold text-yellow-300"><i className="fas fa-circle-exclamation mr-1"></i>有還沒儲存的修改，記得按下面的「{incomeRows[entry.date] ? '更新這一天' : '儲存'}」</p>}
+        {counterFieldset('暢打', OPEN_PLAY_TYPES, '每收一位就按一下 ＋，按錯了按 －。單價會沿用上次登記的金額；改價格時直接修改，以前的紀錄不受影響。')}
+        {counterFieldset('飲料', DRINK_TYPES, '賣出一瓶就按一下 ＋。飲料價格調整時直接改單價，之後就會用新價格。')}
         <fieldset className="border border-blue-800 rounded-xl p-3">
           <legend className="px-1 text-sm font-bold text-white">羽球用品銷售</legend>
           <datalist id="goods-known-names">{Object.keys(knownItems).sort().map(n => <option key={n} value={n} />)}</datalist>
@@ -711,10 +786,10 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
         </fieldset>
         <div>
           <label htmlFor="income-note" className="block text-xs text-blue-300 mb-1">備註（選填）</label>
-          <input id="income-note" type="text" maxLength={200} placeholder="例：下午停電一小時" value={entry.note} onChange={e => setEntry({ ...entry, note: e.target.value })} className={fieldCls} />
+          <input id="income-note" type="text" maxLength={200} placeholder="例：下午停電一小時" value={entry.note} onChange={e => { const note = e.target.value; change(en => ({ ...en, note })); }} className={fieldCls} />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-blue-200 tabular-nums">暢打收入 <span className="text-white font-bold">{previewMoney(entryOpenPlay)}</span>　＋ 用品 <span className="text-white font-bold">{previewMoney(entryGoods)}</span></p>
+          <p className="text-sm text-blue-200 tabular-nums">暢打 <span className="text-white font-bold">{previewMoney(entryOpenPlay)}</span>　＋ 飲料 <span className="text-white font-bold">{previewMoney(entryDrinks)}</span>　＋ 用品 <span className="text-white font-bold">{previewMoney(entryGoods)}</span></p>
           <button type="submit" disabled={entryBusy} className="px-6 py-2.5 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400 disabled:opacity-50">{entryBusy ? '儲存中…' : incomeRows[entry.date] ? '更新這一天' : '儲存'}</button>
         </div>
         {entryNotice && <p role="status" className="text-sm text-yellow-300">{entryNotice}</p>}
@@ -722,14 +797,15 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
           <details>
             <summary className="text-xs text-blue-300 cursor-pointer select-none">{periodLabel}的登記紀錄（{incomeInPeriod.length} 天）</summary>
             <div className="overflow-x-auto mt-2">
-              <table className="w-full text-sm text-blue-100 tabular-nums min-w-[680px]">
-                <thead><tr className="text-blue-300 text-xs text-left"><th className="py-1 pr-2">日期</th>{OPEN_PLAY_TYPES.map(t => <th key={t.key} className="py-1 pr-2 text-right">{t.label}</th>)}<th className="py-1 pr-2 text-right">暢打收入</th><th className="py-1 pr-2 text-right">用品</th><th className="py-1 pr-2">商品</th><th className="py-1 pr-2">備註</th><th className="py-1"></th></tr></thead>
+              <table className="w-full text-sm text-blue-100 tabular-nums min-w-[760px]">
+                <thead><tr className="text-blue-300 text-xs text-left"><th className="py-1 pr-2">日期</th>{OPEN_PLAY_TYPES.map(t => <th key={t.key} className="py-1 pr-2 text-right">{t.label}</th>)}<th className="py-1 pr-2 text-right">暢打收入</th><th className="py-1 pr-2 text-right">飲料</th><th className="py-1 pr-2 text-right">用品</th><th className="py-1 pr-2">商品</th><th className="py-1 pr-2">備註</th><th className="py-1"></th></tr></thead>
                 <tbody>
                   {incomeInPeriod.map(r => (
                     <tr key={r.date} className="border-t border-blue-800/60">
                       <td className="py-1.5 pr-2 whitespace-nowrap">{r.date}（{WEEKDAYS[new Date(r.date).getDay()]}）</td>
-                      {OPEN_PLAY_TYPES.map(t => <td key={t.key} className="py-1.5 pr-2 text-right whitespace-nowrap">{r[`${t.key}_people`] || 0} 人 × {r[`${t.key}_price`] || 0}</td>)}
+                      {OPEN_PLAY_TYPES.map(t => <td key={t.key} className="py-1.5 pr-2 text-right whitespace-nowrap">{rowCount(r, t)} 人 × {r[`${t.key}_price`] || 0}</td>)}
                       <td className="py-1.5 pr-2 text-right">{money(rowOpenPlay(r))}</td>
+                      <td className="py-1.5 pr-2 text-right" title={DRINK_TYPES.map(t => `${t.label} ${rowCount(r, t)}`).join('、')}>{money(rowDrinks(r))}</td>
                       <td className="py-1.5 pr-2 text-right">{money(itemsTotal(goodsByDate[r.date]))}</td>
                       <td className="py-1.5 pr-2 text-blue-200 text-xs">{(goodsByDate[r.date] || []).map(it => `${it.item_name}${it.quantity > 1 ? ` ×${it.quantity}` : ''}`).join('、')}</td>
                       <td className="py-1.5 pr-2 text-blue-300 break-all">{r.note}</td>
@@ -746,7 +822,7 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
         )}
       </form>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">{incomeTiles.map(tile)}</div>
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">{incomeTiles.map(tile)}</div>
 
       <LineChart
         title={trendMode === 'week' ? '收入趨勢：近一週（每天）' : '收入趨勢：近一年（每月）'}
@@ -775,6 +851,18 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
           </table>
         </div>
         <div className="min-w-0">
+          <h4 className="text-white font-bold mb-2">飲料明細</h4>
+          <table className="w-full text-sm text-blue-100 tabular-nums">
+            <thead><tr className="text-blue-300 text-xs text-left"><th className="py-1">品項</th><th className="py-1 text-right">數量</th><th className="py-1 text-right">收入</th></tr></thead>
+            <tbody>
+              {DRINK_TYPES.map(t => (
+                <tr key={t.key} className="border-t border-blue-800/60"><td className="py-1.5">{t.label}</td><td className="py-1.5 text-right">{drinksBy[t.key].qty}</td><td className="py-1.5 text-right">{money(drinksBy[t.key].income)}</td></tr>
+              ))}
+              <tr className="border-t border-blue-700 font-bold text-white"><td className="py-1.5">合計</td><td className="py-1.5 text-right">{drinksQty}</td><td className="py-1.5 text-right">{money(drinksIncome)}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div className="min-w-0">
           <h4 className="text-white font-bold mb-2">用品銷售分類</h4>
           <ul className="space-y-2">
             {GOODS_TYPES.map(g => {
@@ -788,7 +876,7 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
             })}
           </ul>
         </div>
-        <div className="min-w-0 md:col-span-2">
+        <div className="min-w-0">
           <h4 className="text-white font-bold mb-2">熱銷商品（依銷售額）</h4>
           {topProducts.length === 0 ? <p className="text-sm text-blue-400">這段期間沒有登記商品。</p> : (
             <div className="overflow-x-auto">
@@ -869,7 +957,7 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
       </div>
 
       <p className="text-xs text-blue-400 leading-relaxed">
-        說明：「線上訂金」只計算客人自己線上預約、有填匯款後五碼並已確認的預約（每場地每小時 NT$100），依預約日期計入。暢打（學生、成人）與用品（逐項商品）是每天手動登記的金額，每天的紀錄保留當天的單價。「收入趨勢」固定顯示到今天為止的近一週或近一年，不受上方選的月份影響。
+        說明：「線上訂金」只計算客人自己線上預約、有填匯款後五碼並已確認的預約（每場地每小時 NT$100），依預約日期計入。暢打（學生、成人）、飲料與用品（逐項商品）是每天手動登記的金額，每天的紀錄保留當天的單價。「收入趨勢」固定顯示到今天為止的近一週或近一年，不受上方選的月份影響。
         週期預約的費用、現場收的場地費與尾款沒有記錄在系統裡，不在報表中。
         「場地使用率」＝預約場時 ÷ 可預約場時（營業時間 × 4 個場地，扣掉保留給暢打的時段），單月報表包含本月還沒到的日期。報表只讀取預約資料，不會修改任何預約。
       </p>

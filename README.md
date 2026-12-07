@@ -31,3 +31,4 @@ npm run build
 9. `supabase/009_daily_income.sql`：財務報表的每日暢打人數、費用與羽球用品銷售登記
 10. `supabase/010_income_categories.sql`：暢打分學生、成人，羽球用品分球鞋、穿線、球拍、羽毛球、其他
 11. `supabase/011_goods_items.sql`：羽球用品改成逐項登記（分類、商品名稱、數量、單價），儲存與刪除一次完成
+12. `supabase/012_drinks.sql`：財務報表加上飲料（大水、小水、其他）的數量與單價
