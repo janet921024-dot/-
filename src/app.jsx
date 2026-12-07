@@ -1054,6 +1054,9 @@ function App() {
   const [listFilter, setListFilter] = useState('all');
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerTab, setCustomerTab] = useState('walkin'); // 客人名單分頁：'walkin' 臨打、'bulk' 週期、'coach' 教練
+  // 客人名單的刪除按鈕平常藏起來，打開「刪除模式」才出現；離開客人名單就自動關掉（防止誤觸）
+  const [deleteMode, setDeleteMode] = useState(false);
+  useEffect(() => { setDeleteMode(false); }, [adminTab]);
   const [customerCategories, setCustomerCategories] = useState({}); // { 客人識別: 'coach' }
   const [expandedPhone, setExpandedPhone] = useState(null);
   const lastTapRef = useRef({ phone: null, at: 0 }); // 客人名單、預約列表「點兩下」展開（滑鼠與手機觸控都適用）
@@ -2277,8 +2280,14 @@ function App() {
                   <input id="customer-search" type="text" placeholder="輸入姓名或手機號碼搜尋..." value={customerSearch} onChange={e => setCustomerSearch(e.target.value)} className="w-full bg-blue-950 border border-blue-700 rounded-lg pl-10 pr-4 py-2 text-white focus:border-yellow-400 focus:outline-none placeholder-blue-600" />
                 </div>
                 <div className="flex flex-wrap items-center gap-3 sm:justify-end">
-                  <p className="text-xs text-blue-300">在那一列<b className="text-yellow-400">點兩下</b>，查看過去紀錄、標記爽約、刪除紀錄或設為教練</p>
-                  {currentAdmin?.role === 'main' && (() => {
+                  <p className="text-xs text-blue-300">在那一列<b className="text-yellow-400">點兩下</b>，查看過去紀錄、標記爽約或設為教練{currentAdmin?.role === 'main' && '；要刪除紀錄請先打開刪除模式'}</p>
+                  {currentAdmin?.role === 'main' && (
+                    <button onClick={() => setDeleteMode(v => !v)} role="switch" aria-checked={deleteMode}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors whitespace-nowrap ${deleteMode ? 'bg-red-500 border-red-400 text-white hover:bg-red-400' : 'bg-blue-900 border-blue-600 text-blue-200 hover:border-red-400 hover:text-red-300'}`}>
+                      <i className={`fas ${deleteMode ? 'fa-lock-open' : 'fa-lock'} mr-1`}></i> 刪除模式：{deleteMode ? '開（按這裡關閉）' : '關'}
+                    </button>
+                  )}
+                  {currentAdmin?.role === 'main' && deleteMode && (() => {
                     const expired = adminBookings.filter(isExpiredUnconfirmed);
                     return expired.length > 0 && (
                       <button onClick={() => deleteRecords(expired, `確定要刪除全部「時間已過、還沒確認」的預約嗎？\n\n共 ${expired.length} 筆，刪除後無法復原。\n（已確認的預約不受影響）`)}
@@ -2337,7 +2346,7 @@ function App() {
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <p className="text-sm font-bold text-yellow-400">過去紀錄（含今天）· {history.length} 筆{upcomingCount > 0 && <span className="text-blue-300 font-normal">　另有 {upcomingCount} 筆之後的預約，在「預約列表」</span>}</p>
                                   <div className="flex flex-wrap gap-2">
-                                    {currentAdmin?.role === 'main' && history.some(isExpiredUnconfirmed) && (
+                                    {currentAdmin?.role === 'main' && deleteMode && history.some(isExpiredUnconfirmed) && (
                                       <button onClick={() => deleteRecords(history.filter(isExpiredUnconfirmed), `確定要刪除「${c.name}」時間已過、還沒確認的預約嗎？\n\n共 ${history.filter(isExpiredUnconfirmed).length} 筆，刪除後無法復原。`)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-red-700 bg-red-900 text-red-200 hover:bg-red-600 hover:text-white transition-colors">刪除過期未確認（{history.filter(isExpiredUnconfirmed).length} 筆）</button>
                                     )}
                                     {c.kind === 'bulk' && currentAdmin?.role === 'main' && upcomingCount > 0 && (
@@ -2368,7 +2377,7 @@ function App() {
                                             {b.noShow ? '已標記爽約（點此取消）' : '標記爽約'}
                                           </button>
                                         ) : <span className="text-xs text-blue-500">尚未到預約日</span>}
-                                        {currentAdmin?.role === 'main' && (
+                                        {currentAdmin?.role === 'main' && deleteMode && (
                                           <button onClick={() => deleteRecord(b)} aria-label={`刪除 ${b.date} 的紀錄`} title="刪除這筆紀錄" className="px-3 py-1.5 rounded-lg text-xs font-bold border border-red-700 bg-red-900 text-red-200 hover:bg-red-600 hover:text-white transition-colors"><i className="fas fa-trash-can mr-1"></i>刪除</button>
                                         )}
                                       </div>
