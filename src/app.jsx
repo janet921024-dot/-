@@ -50,6 +50,8 @@ const errorText = (error) => {
 
 // 球館地址（首頁與頁尾顯示，點了開 Google 地圖）
 const SHOP_ADDRESS = '412臺中市大里區永隆里大明路407號';
+// 暢打報名：LINE 社群「冠軍羽球館-國光店」
+const LINE_COMMUNITY_URL = 'https://line.me/ti/g2/im-qrtIuDClPKxJv2jQq8Wrl4G_c782qko-E7w';
 const MAP_URL = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(SHOP_ADDRESS)}`;
 
 // 店家資訊預設值；資料庫讀到後以資料庫為準（主管理員可在後台「設定」修改）
@@ -2818,6 +2820,9 @@ function App() {
                     <li>• 費用：學生 <b className="text-white">NT$130</b>、成人 <b className="text-white">NT$160</b></li>
                     <li>• <b className="text-white">暢打報名請至社群預約</b>（不開放本網站線上預約）</li>
                   </ul>
+                  <a href={LINE_COMMUNITY_URL} target="_blank" rel="noopener" className="mt-3 w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-yellow-500 text-ink font-bold hover:bg-yellow-400 transition-colors shadow-md">
+                    <i className="fas fa-comments text-[16px]"></i> 加入 LINE 社群報名暢打
+                  </a>
                   <p className="text-xs text-blue-400 mt-1.5">暢打場地偶爾會因活動調整，當天狀況請看「場地狀況」中標示「暢打」的時段。</p>
                 </div>
                 <div className="border-t border-blue-800/60 pt-3">
