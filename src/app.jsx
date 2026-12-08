@@ -1625,10 +1625,12 @@ function App() {
     && sortSlots(moveData.times).join() === sortSlots(moveData.booking.times).join()
     && sortSlots(moveData.courts).join() === sortSlots(moveData.booking.court).join();
 
+  const moveCourtCountOk = moveData && moveData.courts.length === moveData.booking.court.length;
   const handleMove = async () => {
     if (currentAdmin?.role !== 'main') { alert('只有主管理員可以移動預約！'); return; }
     const { booking, date, times, courts } = moveData;
     if (!date || times.length === 0 || courts.length === 0) { alert('請選擇日期、時段與場地'); return; }
+    if (!moveCourtCountOk) { alert(`原本訂 ${booking.court.length} 個場地，移動後也要選 ${booking.court.length} 個。`); return; }
     if (date < todayString) { alert('不能移到今天以前的日期'); return; }
     if (moveConflicts.length > 0 || moveUnchanged) return;
     const newTimes = sortSlots(times);
@@ -1644,6 +1646,8 @@ function App() {
         alert('資料庫還沒有移動預約功能，請先在 Supabase 執行 014_move_booking.sql');
       } else if (/INVALID_DATE/.test(error.message)) {
         alert('不能移到今天以前的日期');
+      } else if (/COURT_COUNT/.test(error.message)) {
+        alert(`原本訂 ${booking.court.length} 個場地，移動後也要選 ${booking.court.length} 個。`);
       } else if (/NOT_FOUND/.test(error.message)) {
         alert('找不到這筆預約，可能已經被刪除了。');
         setMoveData(null);
@@ -2777,14 +2781,20 @@ function App() {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-blue-200 mb-2">新場地 (可複選)</label>
+                  <label className="block text-sm font-medium text-blue-200 mb-2">新場地 <span className="text-blue-400 text-xs">{moveData.booking.court.length === 1 ? '(點一下直接換到該場地)' : `(要選 ${moveData.booking.court.length} 個場地，跟原本一樣多)`}</span></label>
                   <div className="grid grid-cols-4 gap-2 sm:gap-3">
                     {['1', '2', '3', '4'].map(c => {
                       const selected = moveData.courts.includes(c);
                       const issue = moveData.date ? moveData.times.map(t => moveCellIssue(moveData.date, t, c)).find(Boolean) : '';
                       return (
                         <button key={c} type="button" onClick={() => {
-                          const courts = selected ? moveData.courts.filter(x => x !== c) : [...moveData.courts, c];
+                          const need = moveData.booking.court.length;
+                          // 原本訂一個場：直接換場（不會變成兩個場）；訂多個場：場地數量要跟原本一樣
+                          let courts;
+                          if (need === 1) courts = [c];
+                          else if (selected) courts = moveData.courts.filter(x => x !== c);
+                          else if (moveData.courts.length < need) courts = [...moveData.courts, c];
+                          else { alert(`原本訂 ${need} 個場地，請先取消一個再選新的。`); return; }
                           setMoveData({ ...moveData, courts });
                         }} className={`py-2.5 rounded-lg border-2 font-bold transition-all flex flex-col items-center leading-tight ${selected ? (issue ? 'bg-red-600 border-red-400 text-white' : 'bg-yellow-500 border-yellow-400 text-ink') : issue ? 'bg-blue-950 border-blue-800 text-blue-500' : 'bg-blue-900 border-blue-700 text-white hover:border-yellow-400'}`}>
                           第 {c} 場
@@ -2807,7 +2817,7 @@ function App() {
 
               <div className="p-5 border-t border-blue-800 flex justify-end gap-3 bg-blue-900/30 rounded-b-2xl">
                 <button onClick={() => setMoveData(null)} className="px-5 py-2 rounded-lg text-blue-200 hover:text-white hover:bg-blue-800 transition-colors">取消</button>
-                <button onClick={handleMove} disabled={moveSaving || moveUnchanged || moveConflicts.length > 0 || !moveData.date || moveData.times.length === 0 || moveData.courts.length === 0} className="px-6 py-2 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400 transition-colors shadow-lg disabled:opacity-40 disabled:cursor-not-allowed">{moveSaving ? '移動中…' : '確定移動'}</button>
+                <button onClick={handleMove} disabled={moveSaving || moveUnchanged || !moveCourtCountOk || moveConflicts.length > 0 || !moveData.date || moveData.times.length === 0 || moveData.courts.length === 0} className="px-6 py-2 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400 transition-colors shadow-lg disabled:opacity-40 disabled:cursor-not-allowed">{moveSaving ? '移動中…' : '確定移動'}</button>
               </div>
             </div>
           </div>
