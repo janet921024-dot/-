@@ -36,3 +36,4 @@ npm run build
 14. `supabase/014_move_booking.sql`：後台「移動」預約（主管理員改日期、時段、場地）
 15. `supabase/015_bulk_pay_per_visit.sql`：週期預約可建立成「未付」（一般教練每次前 3 天付訂金）
 16. `supabase/016_coach_types.sql`：教練分成一般教練（要付訂金）與駐館教練（不用訂金）
+17. `supabase/017_coach_main_only.sql`：教練分類只有主管理員可以設定

@@ -1789,6 +1789,7 @@ function App() {
 
   // type：'coach' 一般教練、'resident' 駐館教練、null 取消教練
   const setCoachType = async (key, type, { quiet = false } = {}) => {
+    if (currentAdmin?.role !== 'main') { alert('只有主管理員可以設定教練。'); return false; }
     const { error } = type
       ? await db.from('customer_categories').upsert({ customer_key: key, category: type, updated_at: new Date().toISOString() })
       : await db.from('customer_categories').delete().eq('customer_key', key);
@@ -2515,7 +2516,7 @@ function App() {
                   <input id="customer-search" type="text" placeholder="輸入姓名或手機號碼搜尋..." value={customerSearch} onChange={e => setCustomerSearch(e.target.value)} className="w-full bg-blue-950 border border-blue-700 rounded-lg pl-10 pr-4 py-2 text-white focus:border-yellow-400 focus:outline-none placeholder-blue-600" />
                 </div>
                 <div className="flex flex-wrap items-center gap-3 sm:justify-end">
-                  <p className="text-xs text-blue-300">在那一列<b className="text-yellow-400">點兩下</b>，查看過去紀錄、標記爽約或設為教練{currentAdmin?.role === 'main' && '；要刪除紀錄請先打開刪除模式'}</p>
+                  <p className="text-xs text-blue-300">在那一列<b className="text-yellow-400">點兩下</b>，查看過去紀錄、標記爽約{currentAdmin?.role === 'main' && '或設為教練；要刪除紀錄請先打開刪除模式'}</p>
                   {currentAdmin?.role === 'main' && (
                     <button onClick={() => setDeleteMode(v => !v)} role="switch" aria-checked={deleteMode}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors whitespace-nowrap ${deleteMode ? 'bg-red-500 border-red-400 text-white hover:bg-red-400' : 'bg-blue-900 border-blue-600 text-blue-200 hover:border-red-400 hover:text-red-300'}`}>
@@ -2546,7 +2547,7 @@ function App() {
                   </thead>
                   <tbody className="divide-y divide-blue-800/50">
                     {filteredCustomers.length === 0 ? (
-                      <tr><td colSpan="5" className="p-12 text-center text-blue-400 text-lg">{term ? '找不到符合的客人' : { walkin: '還沒有臨打客人', bulk: '還沒有週期預約', coach: '還沒有教練。到「臨打」或「週期」點兩下客人，再按「設為一般教練」或「設為駐館教練」' }[customerTab]}</td></tr>
+                      <tr><td colSpan="5" className="p-12 text-center text-blue-400 text-lg">{term ? '找不到符合的客人' : { walkin: '還沒有臨打客人', bulk: '還沒有週期預約', coach: currentAdmin?.role === 'main' ? '還沒有教練。到「臨打」或「週期」點兩下客人，再按「設為一般教練」或「設為駐館教練」' : '還沒有教練（由主管理員設定）' }[customerTab]}</td></tr>
                     ) : filteredCustomers.map(c => (
                       <React.Fragment key={c.key}>
                         <tr
@@ -2587,10 +2588,10 @@ function App() {
                                     {c.kind === 'bulk' && currentAdmin?.role === 'main' && upcomingCount > 0 && (
                                       <button onClick={() => cancelSeries(c.name)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-red-700 bg-red-900 text-red-200 hover:bg-red-600 hover:text-white transition-colors">整批取消之後的預約</button>
                                     )}
-                                    {[['coach', '設為一般教練'], ['resident', '設為駐館教練']].filter(([type]) => customerCategories[c.key] !== type).map(([type, label]) => (
+                                    {currentAdmin?.role === 'main' && [['coach', '設為一般教練'], ['resident', '設為駐館教練']].filter(([type]) => customerCategories[c.key] !== type).map(([type, label]) => (
                                       <button key={type} onClick={() => setCoachType(c.key, type)} className="px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors bg-emerald-800 border-emerald-500 text-white hover:bg-emerald-700">{label}</button>
                                     ))}
-                                    {customerCategories[c.key] && (
+                                    {currentAdmin?.role === 'main' && customerCategories[c.key] && (
                                       <button onClick={() => setCoachType(c.key, null)} className="px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors bg-blue-900 border-blue-600 text-blue-200 hover:border-yellow-400">取消教練</button>
                                     )}
                                   </div>
