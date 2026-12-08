@@ -1087,6 +1087,81 @@ function App() {
   const adminRef = useRef(null);
   adminRef.current = currentAdmin;
 
+  // 新預約桌面通知：後台開著（可以縮小或切到其他分頁）時，有客人新預約要確認就跳通知並響一聲
+  const notifySupported = typeof window !== 'undefined' && 'Notification' in window;
+  const readNotifyPref = () => { try { return localStorage.getItem('champion-notify') === 'on'; } catch { return false; } };
+  const [notifyOn, setNotifyOn] = useState(() => notifySupported && Notification.permission === 'granted' && readNotifyPref());
+  const notifyOnRef = useRef(notifyOn);
+  notifyOnRef.current = notifyOn;
+  const seenBookingIds = useRef(null); // 已經看過的預約 id；第一次讀取時只記錄、不通知
+  const audioCtx = useRef(null);
+  const beep = () => {
+    try {
+      if (!audioCtx.current) audioCtx.current = new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = audioCtx.current;
+      if (ctx.state === 'suspended') ctx.resume();
+      [0, 0.25].forEach(delay => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.frequency.value = 880;
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime + delay);
+        gain.gain.exponentialRampToValueAtTime(0.3, ctx.currentTime + delay + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + delay + 0.2);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(ctx.currentTime + delay);
+        osc.stop(ctx.currentTime + delay + 0.22);
+      });
+    } catch { /* 沒有聲音也不影響通知 */ }
+  };
+  const baseTitle = useRef(typeof document !== 'undefined' ? document.title : '');
+  const notifyNewBookings = (fresh) => {
+    // 分頁標題顯示數字，切回後台時恢復
+    if (document.visibilityState !== 'visible') {
+      const n = (parseInt((document.title.match(/^\((\d+)\)/) || [])[1], 10) || 0) + fresh.length;
+      document.title = `(${n}) 新預約待確認 - ${baseTitle.current}`;
+    }
+    if (!notifyOnRef.current || !notifySupported || Notification.permission !== 'granted') return;
+    beep();
+    const show = (title, body, tag) => {
+      try {
+        const n = new Notification(title, { body, tag, requireInteraction: true });
+        n.onclick = () => { window.focus(); setAdminTab('list'); setListFilter('pending'); n.close(); };
+      } catch { /* 部分瀏覽器不允許直接建立通知 */ }
+    };
+    if (fresh.length > 3) {
+      show(`冠軍羽球館：${fresh.length} 筆新預約待確認`, '點這裡打開後台確認匯款', 'champion-new-bookings');
+    } else {
+      fresh.forEach(b => show('冠軍羽球館：新預約待確認',
+        `${b.name}　${b.date}　${b.times.map(displayTime).join('、')}　第 ${b.court.join(', ')} 場${b.transferCode ? `\n匯款後五碼 ${b.transferCode}` : ''}`,
+        `champion-booking-${b.id}`));
+    }
+  };
+  useEffect(() => {
+    const restore = () => { if (document.visibilityState === 'visible') document.title = baseTitle.current; };
+    document.addEventListener('visibilitychange', restore);
+    window.addEventListener('focus', restore);
+    return () => { document.removeEventListener('visibilitychange', restore); window.removeEventListener('focus', restore); };
+  }, []);
+  const toggleNotify = async () => {
+    if (notifyOn) {
+      setNotifyOn(false);
+      try { localStorage.setItem('champion-notify', 'off'); } catch { /* 無法記住也沒關係 */ }
+      return;
+    }
+    if (!notifySupported) { alert('這個瀏覽器不支援桌面通知，請用電腦版的 Chrome 或 Edge 打開後台。'); return; }
+    if (Notification.permission === 'denied') {
+      alert('瀏覽器目前封鎖了這個網站的通知。\n\n請點網址列左邊的鎖頭（或設定）圖示 → 通知 → 改成「允許」，重新整理後再按一次這個按鈕。');
+      return;
+    }
+    const result = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (result !== 'granted') { alert('沒有允許通知，所以還不能跳出提醒。'); return; }
+    setNotifyOn(true);
+    notifyOnRef.current = true;
+    try { localStorage.setItem('champion-notify', 'on'); } catch { /* 無法記住也沒關係 */ }
+    beep();
+    try { new Notification('冠軍羽球館：通知已開啟', { body: '後台開著時（可以縮小視窗），有新預約要確認就會跳出這樣的通知。', tag: 'champion-notify-test' }); } catch { /* 忽略 */ }
+  };
+
   // 管理員看完整預約；客人只看得到哪幾格有人訂（不含姓名電話）
   const bookings = currentAdmin
     ? adminBookings
@@ -1120,7 +1195,16 @@ function App() {
 
   const loadAdmin = async () => {
     const { data, error } = await fetchAll(() => db.from('bookings').select('*').order('date').order('id'));
-    if (!error) setAdminBookings(data.map(fromRow));
+    if (!error) {
+      const rows = data.map(fromRow);
+      // 客人自己預約、還沒確認的新預約（後台建立的單次與週期不通知）
+      if (seenBookingIds.current) {
+        const fresh = rows.filter(b => !seenBookingIds.current.has(b.id) && !b.isConfirmed && !b.isBulk && b.transferCode);
+        if (fresh.length > 0) notifyNewBookings(fresh);
+      }
+      seenBookingIds.current = new Set(rows.map(b => b.id));
+      setAdminBookings(rows);
+    }
     // 教練標記（還沒執行 007_customer_categories.sql 時讀不到，當作沒有教練）
     const { data: cats } = await fetchAll(() => db.from('customer_categories').select('customer_key, category'));
     setCustomerCategories(Object.fromEntries((cats || []).map(r => [r.customer_key, r.category])));
@@ -2258,6 +2342,10 @@ function App() {
               <a href="./" target="_blank" rel="noopener" className="flex items-center justify-center px-4 py-2.5 bg-blue-800 text-blue-100 rounded-lg hover:bg-blue-700 hover:text-white transition-colors border border-blue-700">
                 <i className="fas fa-home text-[16px] mr-1"></i> 預約網頁
               </a>
+              <button onClick={toggleNotify} aria-pressed={notifyOn} title={notifyOn ? '新預約通知：開（按一下關閉）' : '新預約通知：關（按一下開啟）'}
+                className={`flex items-center justify-center px-3.5 py-2.5 rounded-lg transition-colors border whitespace-nowrap ${notifyOn ? 'bg-green-700 border-green-500 text-white hover:bg-green-600' : 'bg-blue-800 border-blue-700 text-blue-100 hover:bg-blue-700 hover:text-white'}`}>
+                <i className={`fas ${notifyOn ? 'fa-bell' : 'fa-bell-slash'} text-[16px]`}></i><span className="ml-1.5 text-sm">{notifyOn ? '通知開' : '通知關'}</span>
+              </button>
               {themeButton('', 'px-3.5 py-2.5 bg-blue-800 text-blue-100 rounded-lg hover:bg-blue-700 hover:text-white border border-blue-700', true)}
               <button onClick={handleAdminLogout} className="flex items-center justify-center px-4 py-2.5 bg-blue-800 text-blue-100 rounded-lg hover:bg-blue-700 hover:text-white transition-colors border border-blue-700">
                 <i className="fas fa-sign-out-alt text-[18px] mr-1"></i> 退出
