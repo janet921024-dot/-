@@ -637,7 +637,7 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
       const h = courtHours(b);
       rows.push([b.date, WEEKDAYS[new Date(b.date).getDay()], b.times.join(' '), b.court.join(' '),
         FINANCE_CATEGORIES.find(c => c.key === categoryOf(b)).label, b.name, b.userPhone || '', b.transferCode || '',
-        h, b.transferCode ? h * DEPOSIT_PER_COURT_HOUR : 0, b.isConfirmed ? '已確認' : '待確認', b.noShow ? '是' : '']);
+        h, b.transferCode ? h * DEPOSIT_PER_COURT_HOUR : 0, b.isConfirmed ? (b.isBulk ? '已付款' : '已確認') : b.isBulk ? '未付款' : '待確認', b.noShow ? '是' : '']);
     });
     rows.push([]);
     rows.push(['日期', ...OPEN_PLAY_TYPES.flatMap(t => [`${t.label}人數`, `${t.label}單價`]), '暢打收入', ...DRINK_TYPES.flatMap(t => [`${t.label}數量`, `${t.label}單價`]), '飲料收入', '用品合計', '備註']);
@@ -1206,7 +1206,7 @@ function App() {
 
   const [showBulkModal, setShowBulkModal] = useState(false);
   // 後台新增預約：mode 'single' 單次（指定一天）、'bulk' 週期（每週同一時段）
-  const emptyAdminBooking = () => ({ mode: 'single', name: '', phone: '', startDate: '', weeks: 4, times: [], courts: [] });
+  const emptyAdminBooking = () => ({ mode: 'single', name: '', phone: '', startDate: '', weeks: 4, customWeeks: false, payPerVisit: false, times: [], courts: [] });
   const [bulkData, setBulkData] = useState(emptyAdminBooking);
   const [bulkConflicts, setBulkConflicts] = useState([]);
   const maxDateObj = new Date(today);
@@ -1581,7 +1581,10 @@ function App() {
   };
 
   // 刪除已經過去的預約紀錄（客人名單用）：只有主管理員；不會影響其他預約
-  const isExpiredUnconfirmed = (b) => !b.isConfirmed && isBookingOver(b);
+  // 週期預約選「每次來打再付」時，每一週先是未付款（is_confirmed = false），付了再打勾
+  const isUnpaidBulk = (b) => b.isBulk && !b.isConfirmed;
+  // 過期未確認只算客人自己預約的；週期未付款是欠款紀錄，不放進「刪除過期未確認」
+  const isExpiredUnconfirmed = (b) => !b.isConfirmed && !b.isBulk && isBookingOver(b);
   const deleteRecords = async (records, message) => {
     if (currentAdmin?.role !== 'main') { alert('只有主管理員可以刪除紀錄！'); return; }
     if (records.length === 0) return;
@@ -1594,7 +1597,7 @@ function App() {
     refreshAll();
   };
   const deleteRecord = (b) => deleteRecords([b],
-    `確定要刪除這筆紀錄嗎？\n\n${b.name}　${b.date}　第 ${b.court.join(', ')} 場　${b.times.map(displayTime).join('、')}\n${b.isConfirmed ? '已確認' : '待確認'}\n\n刪除後客人名單與財務報表都不會再算這筆，無法復原。`);
+    `確定要刪除這筆紀錄嗎？\n\n${b.name}　${b.date}　第 ${b.court.join(', ')} 場　${b.times.map(displayTime).join('、')}\n${b.isConfirmed ? '已確認' : isUnpaidBulk(b) ? '未付款' : '待確認'}\n\n刪除後客人名單與財務報表都不會再算這筆，無法復原。`);
 
   const deleteBooking = async (id) => {
     if (currentAdmin?.role !== 'main') { alert('只有主管理員可以刪除預約！'); return; }
@@ -1702,6 +1705,9 @@ function App() {
     if (currentAdmin?.role !== 'main') return;
     setBulkConflicts([]);
     const single = bulkData.mode === 'single';
+    if (!single && !(Number.isInteger(bulkData.weeks) && bulkData.weeks >= 1 && bulkData.weeks <= 52)) {
+      alert('週數請填 1 到 52 之間的整數'); return;
+    }
     if (!bulkData.name.trim() || !bulkData.startDate || bulkData.times.length === 0 || bulkData.courts.length === 0) {
       alert(`請填寫完整資訊（包含姓名、${single ? '日期' : '起始日'}、時段與場地）`); return;
     }
@@ -1733,10 +1739,12 @@ function App() {
     const courts = [...bulkData.courts].sort((a, b) => parseInt(a) - parseInt(b));
     const { error } = single
       ? await db.rpc('create_admin_booking', { p_name: bulkData.name.trim(), p_phone: bulkData.phone.trim(), p_date: generatedDates[0], p_times: times, p_courts: courts })
-      : await db.rpc('create_bulk_bookings', { p_name: bulkData.name.trim(), p_dates: generatedDates, p_times: times, p_courts: courts });
+      : await db.rpc('create_bulk_bookings', { p_name: bulkData.name.trim(), p_dates: generatedDates, p_times: times, p_courts: courts, ...(bulkData.payPerVisit ? { p_paid: false } : {}) });
     refreshAll();
     if (error) {
-      if (/create_admin_booking/.test(error.message)) {
+      if (!single && bulkData.payPerVisit && /create_bulk_bookings|PGRST202/.test(`${error.message} ${error.code}`)) {
+        alert('資料庫還沒有「每次來打再付」功能，請先在 Supabase 執行 015_bulk_pay_per_visit.sql');
+      } else if (/create_admin_booking/.test(error.message)) {
         alert('資料庫還沒有單次預約功能，請先在 Supabase 執行 003_admin_single_booking.sql');
       } else if (/INVALID_DATE/.test(error.message)) {
         alert('不能選擇今天以前的日期');
@@ -1747,7 +1755,7 @@ function App() {
       }
       return;
     }
-    alert(single ? `已建立 ${generatedDates[0]} 的預約！` : `成功建立 ${bulkData.weeks} 筆預約！`);
+    alert(single ? `已建立 ${generatedDates[0]} 的預約！` : `成功建立 ${bulkData.weeks} 筆預約！${bulkData.payPerVisit ? '\n每一週先是「未付款」，客人付了那一次再到預約列表打勾。' : ''}`);
     setShowBulkModal(false);
     setBulkData(emptyAdminBooking());
   };
@@ -2092,16 +2100,18 @@ function App() {
     const startKey = (b) => `${b.date} ${[...b.times].sort()[0]}`;
     const upcomingBookings = bookings.filter(b => b.date >= todayString);
     let sortedBookings = [...upcomingBookings].sort((a, b) => startKey(a).localeCompare(startKey(b)));
+    // 待確認：客人的訂金還沒確認；週期未付款只有到了當天才算（以後的場次還不用付）
+    const needsAttention = (b) => !b.isConfirmed && (!b.isBulk || b.date <= todayString);
 
     if (listFilter === 'pending') {
-      sortedBookings = sortedBookings.filter(b => !b.isConfirmed);
+      sortedBookings = sortedBookings.filter(needsAttention);
     } else if (listFilter === 'regular') {
       sortedBookings = sortedBookings.filter(b => !b.isBulk);
     } else if (listFilter === 'bulk') {
       sortedBookings = sortedBookings.filter(b => b.isBulk);
     }
 
-    const pendingCount = upcomingBookings.filter(b => !b.isConfirmed).length;
+    const pendingCount = upcomingBookings.filter(needsAttention).length;
 
     // 依日期分段（已經依日期、時段排好）
     const bookingGroups = [];
@@ -2281,7 +2291,7 @@ function App() {
                               <div className={`w-6 h-6 rounded flex items-center justify-center border-2 transition-all mr-2 ${b.isConfirmed ? 'bg-green-500 border-green-500' : 'bg-blue-900 border-blue-600 group-hover:border-yellow-400'}`}>
                                 {b.isConfirmed && <i className="fas fa-check text-white text-[16px]"></i>}
                               </div>
-                              <span className={`text-xs font-bold ${b.isConfirmed ? 'text-green-400' : 'text-yellow-400 animate-pulse'}`}>{b.isConfirmed ? '已完成' : '待確認'}</span>
+                              <span className={`text-xs font-bold ${b.isConfirmed ? 'text-green-400' : isUnpaidBulk(b) ? (b.date <= todayString ? 'text-red-300' : 'text-blue-300') : 'text-yellow-400 animate-pulse'}`}>{b.isConfirmed ? (b.isBulk ? '已付款' : '已完成') : isUnpaidBulk(b) ? '未付款' : '待確認'}</span>
                             </label>
                           </td>
                           <td className="p-4">
@@ -2388,7 +2398,7 @@ function App() {
                           onClick={() => { if (isDoubleTap(c.key)) setExpandedPhone(expandedPhone === c.key ? null : c.key); }}
                           onKeyDown={e => { if (e.key === 'Enter') setExpandedPhone(expandedPhone === c.key ? null : c.key); }}
                           className={`cursor-pointer select-none transition-colors ${expandedPhone === c.key ? 'bg-blue-900/60' : 'hover:bg-blue-900/40'}`}>
-                          <td className="p-4 font-bold text-white">{expandedPhone === c.key ? <i className="fas fa-chevron-down mr-2 text-blue-400 text-[12px]"></i> : <i className="fas fa-chevron-right mr-2 text-blue-400 text-[12px]"></i>}{c.name}</td>
+                          <td className="p-4 font-bold text-white">{expandedPhone === c.key ? <i className="fas fa-chevron-down mr-2 text-blue-400 text-[12px]"></i> : <i className="fas fa-chevron-right mr-2 text-blue-400 text-[12px]"></i>}{c.name}{(() => { const n = c.bookings.filter(b => isUnpaidBulk(b) && isBookingOver(b)).length; return n > 0 && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-900 text-red-300 border border-red-700 whitespace-nowrap">打完未付 {n} 次</span>; })()}</td>
                           <td className="p-4 font-mono text-blue-200">
                             {c.kind === 'bulk' && <span className="px-2 py-1 text-[10px] font-bold rounded bg-purple-900 text-purple-300 border border-purple-700 font-sans">週期預約</span>}
                             {c.kind === 'phone' && c.phone}
@@ -2433,12 +2443,19 @@ function App() {
                                         <span className="font-medium text-white">{b.date}</span>
                                         <span className="text-blue-300">第 {b.court.join(', ')} 場地</span>
                                         {b.times.map(t => <span key={t} className="bg-blue-800 border border-blue-700 text-yellow-300 px-2 py-0.5 rounded text-xs whitespace-nowrap">{displayTime(t)}</span>)}
-                                        {isExpiredUnconfirmed(b)
+                                        {isUnpaidBulk(b)
+                                          ? <span className={`px-1.5 py-0.5 rounded text-xs font-bold border ${isBookingOver(b) ? 'bg-red-900 text-red-300 border-red-700' : 'bg-blue-900 text-blue-300 border-blue-700'}`}>{isBookingOver(b) ? '打完未付款' : '未付款'}</span>
+                                          : isExpiredUnconfirmed(b)
                                           ? <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-red-900 text-red-300 border border-red-700">過期未確認</span>
                                           : <span className={`text-xs font-bold ${b.isConfirmed ? 'text-green-400' : 'text-yellow-400'}`}>{b.isConfirmed ? '已確認' : '待確認'}</span>}
                                         {b.transferCode && <span className="text-xs font-mono text-blue-400">後五碼 {b.transferCode}</span>}
                                       </div>
                                       <div className="flex flex-wrap items-center gap-2">
+                                        {b.isBulk && (
+                                          <button onClick={() => toggleConfirmStatus(b.id)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${b.isConfirmed ? 'bg-blue-900 border-blue-600 text-blue-200 hover:border-yellow-400' : 'bg-green-700 border-green-500 text-white hover:bg-green-600'}`}>
+                                            {b.isConfirmed ? '改回未付款' : '標記已付款'}
+                                          </button>
+                                        )}
                                         {canMark ? (
                                           <button onClick={() => toggleNoShow(b.id)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${b.noShow ? 'bg-red-500 border-red-400 text-white hover:bg-red-400' : 'bg-blue-900 border-blue-600 text-blue-200 hover:border-red-400 hover:text-red-300'}`}>
                                             {b.noShow ? '已標記爽約（點此取消）' : '標記爽約'}
@@ -2855,16 +2872,38 @@ function App() {
                   </div>
                   ) : (
                   <div>
-                    <label className="block text-sm font-medium text-blue-200 mb-1.5">繳費週期</label>
-                    <select value={bulkData.weeks} onChange={e => setBulkData({...bulkData, weeks: parseInt(e.target.value)})} className="w-full bg-blue-900 border border-blue-700 rounded-lg p-3 text-white focus:border-yellow-400 focus:outline-none cursor-pointer">
+                    <label htmlFor="admin-booking-weeks" className="block text-sm font-medium text-blue-200 mb-1.5">要排幾週</label>
+                    <select id="admin-booking-weeks" value={bulkData.customWeeks ? 'custom' : bulkData.weeks} onChange={e => setBulkData(e.target.value === 'custom' ? {...bulkData, customWeeks: true} : {...bulkData, customWeeks: false, weeks: parseInt(e.target.value)})} className="w-full bg-blue-900 border border-blue-700 rounded-lg p-3 text-white focus:border-yellow-400 focus:outline-none cursor-pointer">
                       <option value={4}>月繳 (4週)</option>
                       <option value={12}>季繳 (12週)</option>
                       <option value={24}>半年繳 (24週)</option>
                       <option value={48}>年繳 (48週)</option>
+                      <option value="custom">自訂週數</option>
                     </select>
+                    {bulkData.customWeeks && (
+                      <div className="flex items-center gap-2 mt-2">
+                        <input type="number" inputMode="numeric" min="1" max="52" aria-label="自訂週數" value={Number.isNaN(bulkData.weeks) ? '' : bulkData.weeks} onChange={e => setBulkData({...bulkData, weeks: parseInt(e.target.value, 10)})} className="w-24 bg-blue-900 border border-blue-700 rounded-lg p-2.5 text-white text-center focus:border-yellow-400 focus:outline-none" />
+                        <span className="text-sm text-blue-200">週（1 到 52）</span>
+                      </div>
+                    )}
                   </div>
                   )}
                 </div>
+
+                {bulkData.mode === 'bulk' && (
+                  <div>
+                    <span className="block text-sm font-medium text-blue-200 mb-1.5">付款方式</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup" aria-label="付款方式">
+                      {[[false, '已先付清', '月繳、季繳…建立後每一週直接是「已付款」'], [true, '每次來打再付', '例如教練：每一週先是「未付款」，付了那一次再打勾']].map(([perVisit, label, hint]) => (
+                        <button key={label} type="button" role="radio" aria-checked={bulkData.payPerVisit === perVisit} onClick={() => setBulkData({ ...bulkData, payPerVisit: perVisit })}
+                          className={`text-left p-3 rounded-lg border-2 transition-all ${bulkData.payPerVisit === perVisit ? 'bg-yellow-500 border-yellow-400 text-ink' : 'bg-blue-900 border-blue-700 text-white hover:border-yellow-400'}`}>
+                          <span className="block font-bold text-sm">{label}</span>
+                          <span className={`block text-[11px] mt-0.5 ${bulkData.payPerVisit === perVisit ? '' : 'text-blue-300'}`}>{hint}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <label htmlFor="admin-booking-date" className="block text-sm font-medium text-blue-200 mb-1.5">{bulkData.mode === 'single' ? '預約日期' : '首次預約日期'}</label>
@@ -2919,7 +2958,7 @@ function App() {
 
               <div className="p-5 border-t border-blue-800 flex justify-end gap-3 bg-blue-900/30 rounded-b-2xl">
                 <button onClick={() => setShowBulkModal(false)} className="px-5 py-2 rounded-lg text-blue-200 hover:text-white hover:bg-blue-800 transition-colors">取消</button>
-                <button onClick={handleBulkSubmit} className="px-6 py-2 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400 transition-colors shadow-lg">{bulkData.mode === 'single' ? '建立預約' : `自動產生 ${bulkData.weeks} 筆預約`}</button>
+                <button onClick={handleBulkSubmit} className="px-6 py-2 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400 transition-colors shadow-lg">{bulkData.mode === 'single' ? '建立預約' : `自動產生 ${Number.isNaN(bulkData.weeks) ? '' : bulkData.weeks} 筆預約`}</button>
               </div>
             </div>
           </div>
