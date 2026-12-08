@@ -1498,7 +1498,11 @@ function App() {
   const loadAdmins = async () => {
     const { data, error } = await db.rpc('list_admins');
     if (!error) setAdmins(data);
+    // 資料庫用量（supabase/013_database_usage.sql；還沒執行就不顯示）
+    const usage = await db.rpc('database_usage');
+    setDbUsage(usage.error ? null : usage.data);
   };
+  const [dbUsage, setDbUsage] = useState(null);
 
   const saveShop = async (e) => {
     e.preventDefault();
@@ -2579,6 +2583,27 @@ function App() {
               <h3 className="text-xl font-bold text-yellow-400 flex items-center border-b border-blue-800 pb-4">
                 <i className="fas fa-cog mr-2 text-[22px]"></i> 設定
               </h3>
+
+              {dbUsage && (() => {
+                const mb = dbUsage.database_bytes / 1048576, limitMb = dbUsage.limit_bytes / 1048576, pct = Number(dbUsage.percent);
+                const level = pct >= 80 ? 'danger' : pct >= 60 ? 'warn' : 'ok';
+                return (
+                  <div className={`p-4 rounded-xl border ${level === 'danger' ? 'bg-red-950/60 border-red-700' : level === 'warn' ? 'bg-yellow-900/30 border-yellow-600' : 'bg-blue-900/40 border-blue-700/50'}`}>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <h4 className="text-white font-bold flex items-center"><i className="fas fa-database text-yellow-500 mr-2"></i> 資料庫空間</h4>
+                      <p className="text-sm text-blue-100 tabular-nums">已使用 <b className="text-white">{mb.toFixed(1)} MB</b> / {limitMb} MB（{pct}%）</p>
+                    </div>
+                    <div className="h-2.5 mt-2 rounded-full bg-blue-950 overflow-hidden border border-blue-800" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="資料庫空間使用率">
+                      <div className={`h-full rounded-full ${level === 'danger' ? 'bg-red-500' : level === 'warn' ? 'bg-yellow-500' : 'bg-green-500'}`} style={{ width: `${Math.max(1, Math.min(100, pct))}%` }}></div>
+                    </div>
+                    <p className="text-xs text-blue-300 mt-2">
+                      {level === 'ok' ? '空間充足。每週一的自動檢查會一起看用量，超過 60% 會通知你。'
+                        : level === 'warn' ? '已經用了六成以上，建議先匯出舊年度的財務報表備份，再開 Claude Code 對話討論要不要清理舊資料。'
+                        : '空間快滿了！請盡快開 Claude Code 對話處理（清理舊資料或升級 Supabase 方案），滿了之後客人會無法預約。'}
+                    </p>
+                  </div>
+                );
+              })()}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <form onSubmit={handlePasswordUpdate} className="bg-blue-900/40 p-5 rounded-xl border border-blue-700/50 space-y-4">
