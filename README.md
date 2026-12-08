@@ -34,4 +34,5 @@ npm run build
 12. `supabase/012_drinks.sql`：財務報表加上飲料（大水、小水、其他）的數量與單價
 13. `supabase/013_database_usage.sql`：資料庫用量（每週自動檢查與後台「設定」顯示空間，快不夠時提醒）
 14. `supabase/014_move_booking.sql`：後台「移動」預約（主管理員改日期、時段、場地）
-15. `supabase/015_bulk_pay_per_visit.sql`：週期預約可選「每次來打再付」（每週先未付款，付了再打勾）
+15. `supabase/015_bulk_pay_per_visit.sql`：週期預約可建立成「未付」（一般教練每次前 3 天付訂金）
+16. `supabase/016_coach_types.sql`：教練分成一般教練（要付訂金）與駐館教練（不用訂金）

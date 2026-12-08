@@ -504,7 +504,7 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
   const categoryOf = (b) => {
     const phoneOk = /^09\d{8}$/.test(b.userPhone || '');
     const key = b.isBulk ? `bulk:${b.name.trim()}` : phoneOk ? b.userPhone : `name:${b.name.trim()}`;
-    if (customerCategories[key] === 'coach') return 'coach';
+    if (customerCategories[key] === 'coach' || customerCategories[key] === 'resident') return 'coach';
     return b.isBulk ? 'bulk' : phoneOk ? 'walkin' : 'internal';
   };
 
@@ -1063,7 +1063,7 @@ function App() {
   // 客人名單的刪除按鈕平常藏起來，打開「刪除模式」才出現；離開客人名單就自動關掉（防止誤觸）
   const [deleteMode, setDeleteMode] = useState(false);
   useEffect(() => { setDeleteMode(false); }, [adminTab]);
-  const [customerCategories, setCustomerCategories] = useState({}); // { 客人識別: 'coach' }
+  const [customerCategories, setCustomerCategories] = useState({}); // { 客人識別: 'coach' 一般教練 | 'resident' 駐館教練 }
   const [expandedPhone, setExpandedPhone] = useState(null);
   const lastTapRef = useRef({ phone: null, at: 0 }); // 客人名單、預約列表「點兩下」展開（滑鼠與手機觸控都適用）
   const [openDates, setOpenDates] = useState({}); // 預約列表中展開的日期 { 'YYYY-MM-DD': true }
@@ -1206,7 +1206,7 @@ function App() {
 
   const [showBulkModal, setShowBulkModal] = useState(false);
   // 後台新增預約：mode 'single' 單次（指定一天）、'bulk' 週期（每週同一時段）
-  const emptyAdminBooking = () => ({ mode: 'single', name: '', phone: '', startDate: '', weeks: 4, customWeeks: false, payPerVisit: false, times: [], courts: [] });
+  const emptyAdminBooking = () => ({ mode: 'single', name: '', phone: '', startDate: '', weeks: 4, customWeeks: false, payer: 'paid', times: [], courts: [] });
   const [bulkData, setBulkData] = useState(emptyAdminBooking);
   const [bulkConflicts, setBulkConflicts] = useState([]);
   const maxDateObj = new Date(today);
@@ -1583,6 +1583,30 @@ function App() {
   // 刪除已經過去的預約紀錄（客人名單用）：只有主管理員；不會影響其他預約
   // 週期預約選「每次來打再付」時，每一週先是未付款（is_confirmed = false），付了再打勾
   const isUnpaidBulk = (b) => b.isBulk && !b.isConfirmed;
+  // 教練分類：'coach' 一般教練（週期訂場每次要在使用日前 3 天付訂金）、'resident' 駐館教練（不用訂金）
+  const coachTypeOf = (b) => (b.isBulk ? customerCategories[`bulk:${b.name.trim()}`] : undefined);
+  const COACH_DEPOSIT_DAYS = 3;
+  const addDays = (dateStr, n) => { const [y, m, d] = dateStr.split('-').map(Number); return getLocalDateString(new Date(y, m - 1, d + n)); };
+  // 一般教練的週期訂場：還沒付訂金、還沒打完的場次
+  const needsCoachDeposit = (b) => isUnpaidBulk(b) && coachTypeOf(b) === 'coach' && b.date >= todayString;
+  // 'waiting' 還沒到期限、'due' 今天是期限、'overdue' 過了期限（可取消）
+  const depositState = (b) => {
+    const deadline = addDays(b.date, -COACH_DEPOSIT_DAYS);
+    return todayString < deadline ? 'waiting' : todayString === deadline ? 'due' : 'overdue';
+  };
+  const shortDate = (dateStr) => { const [, m, d] = dateStr.split('-').map(Number); return `${m}/${d}`; };
+  // 未付款的週期預約在畫面上的文字與顏色
+  const unpaidLabel = (b) => {
+    if (coachTypeOf(b) === 'resident') return { text: '駐館教練', cls: 'text-blue-300' };
+    if (coachTypeOf(b) === 'coach') {
+      if (b.date < todayString) return { text: '打完未付訂金', cls: 'text-red-300' };
+      const st = depositState(b);
+      return st === 'waiting' ? { text: `訂金未付（${shortDate(addDays(b.date, -COACH_DEPOSIT_DAYS))} 前）`, cls: 'text-blue-300' }
+        : st === 'due' ? { text: '今天要付訂金', cls: 'text-yellow-400' }
+        : { text: '訂金逾期，可取消', cls: 'text-red-300' };
+    }
+    return { text: b.date < todayString ? '打完未付款' : '未付款', cls: b.date <= todayString ? 'text-red-300' : 'text-blue-300' };
+  };
   // 過期未確認只算客人自己預約的；週期未付款是欠款紀錄，不放進「刪除過期未確認」
   const isExpiredUnconfirmed = (b) => !b.isConfirmed && !b.isBulk && isBookingOver(b);
   const deleteRecords = async (records, message) => {
@@ -1679,20 +1703,24 @@ function App() {
     updateBooking(id, { isConfirmed: !targetBooking.isConfirmed }, { is_confirmed: !targetBooking.isConfirmed });
   };
 
-  const toggleCoach = async (key) => {
-    const isCoach = customerCategories[key] === 'coach';
-    const { error } = isCoach
-      ? await db.from('customer_categories').delete().eq('customer_key', key)
-      : await db.from('customer_categories').upsert({ customer_key: key, category: 'coach', updated_at: new Date().toISOString() });
+  // type：'coach' 一般教練、'resident' 駐館教練、null 取消教練
+  const setCoachType = async (key, type, { quiet = false } = {}) => {
+    const { error } = type
+      ? await db.from('customer_categories').upsert({ customer_key: key, category: type, updated_at: new Date().toISOString() })
+      : await db.from('customer_categories').delete().eq('customer_key', key);
     if (error) {
-      alert(/customer_categories/.test(error.message || '') ? '資料庫還沒有教練分類功能，請先在 Supabase 執行 007_customer_categories.sql' : errorText(error));
-      return;
+      const msg = error.message || '';
+      alert(/customer_categories_category_check|check constraint/.test(msg) ? '資料庫還沒有駐館教練分類，請先在 Supabase 執行 016_coach_types.sql'
+        : /customer_categories/.test(msg) ? '資料庫還沒有教練分類功能，請先在 Supabase 執行 007_customer_categories.sql' : errorText(error));
+      return false;
     }
     setCustomerCategories(prev => {
       const next = { ...prev };
-      if (isCoach) delete next[key]; else next[key] = 'coach';
+      if (type) next[key] = type; else delete next[key];
       return next;
     });
+    if (!quiet && type === 'coach') alert('已設為一般教練。\n週期訂場的每一次都要在使用日前 3 天付訂金，還沒付的會在後台上方提醒。');
+    return true;
   };
 
   const toggleNoShow = (id) => {
@@ -1739,11 +1767,11 @@ function App() {
     const courts = [...bulkData.courts].sort((a, b) => parseInt(a) - parseInt(b));
     const { error } = single
       ? await db.rpc('create_admin_booking', { p_name: bulkData.name.trim(), p_phone: bulkData.phone.trim(), p_date: generatedDates[0], p_times: times, p_courts: courts })
-      : await db.rpc('create_bulk_bookings', { p_name: bulkData.name.trim(), p_dates: generatedDates, p_times: times, p_courts: courts, ...(bulkData.payPerVisit ? { p_paid: false } : {}) });
+      : await db.rpc('create_bulk_bookings', { p_name: bulkData.name.trim(), p_dates: generatedDates, p_times: times, p_courts: courts, ...(bulkData.payer === 'coach' ? { p_paid: false } : {}) });
     refreshAll();
     if (error) {
-      if (!single && bulkData.payPerVisit && /create_bulk_bookings|PGRST202/.test(`${error.message} ${error.code}`)) {
-        alert('資料庫還沒有「每次來打再付」功能，請先在 Supabase 執行 015_bulk_pay_per_visit.sql');
+      if (!single && bulkData.payer === 'coach' && /create_bulk_bookings|PGRST202/.test(`${error.message} ${error.code}`)) {
+        alert('資料庫還沒有教練訂金功能，請先在 Supabase 執行 015_bulk_pay_per_visit.sql');
       } else if (/create_admin_booking/.test(error.message)) {
         alert('資料庫還沒有單次預約功能，請先在 Supabase 執行 003_admin_single_booking.sql');
       } else if (/INVALID_DATE/.test(error.message)) {
@@ -1755,7 +1783,9 @@ function App() {
       }
       return;
     }
-    alert(single ? `已建立 ${generatedDates[0]} 的預約！` : `成功建立 ${bulkData.weeks} 筆預約！${bulkData.payPerVisit ? '\n每一週先是「未付款」，客人付了那一次再到預約列表打勾。' : ''}`);
+    // 教練週期訂場：順便把這個週期名稱標成一般教練或駐館教練
+    if (!single && bulkData.payer !== 'paid') await setCoachType(`bulk:${bulkData.name.trim()}`, bulkData.payer, { quiet: true });
+    alert(single ? `已建立 ${generatedDates[0]} 的預約！` : `成功建立 ${bulkData.weeks} 筆預約！${bulkData.payer === 'coach' ? '\n每一次都要在使用日前 3 天付訂金；付了再到預約列表打勾，沒付的會在後台上方提醒。' : ''}`);
     setShowBulkModal(false);
     setBulkData(emptyAdminBooking());
   };
@@ -2101,7 +2131,13 @@ function App() {
     const upcomingBookings = bookings.filter(b => b.date >= todayString);
     let sortedBookings = [...upcomingBookings].sort((a, b) => startKey(a).localeCompare(startKey(b)));
     // 待確認：客人的訂金還沒確認；週期未付款只有到了當天才算（以後的場次還不用付）
-    const needsAttention = (b) => !b.isConfirmed && (!b.isBulk || b.date <= todayString);
+    const needsAttention = (b) => {
+      if (b.isConfirmed) return false;
+      if (!b.isBulk) return true;
+      if (coachTypeOf(b) === 'resident') return false;
+      if (coachTypeOf(b) === 'coach') return depositState(b) !== 'waiting';
+      return b.date <= todayString;
+    };
 
     if (listFilter === 'pending') {
       sortedBookings = sortedBookings.filter(needsAttention);
@@ -2112,6 +2148,9 @@ function App() {
     }
 
     const pendingCount = upcomingBookings.filter(needsAttention).length;
+    // 一般教練週期訂場：今天到期或已經逾期還沒付訂金的場次
+    const coachDepositAlerts = upcomingBookings.filter(b => needsCoachDeposit(b) && depositState(b) !== 'waiting')
+      .sort((a, b) => startKey(a).localeCompare(startKey(b)));
 
     // 依日期分段（已經依日期、時段排好）
     const bookingGroups = [];
@@ -2147,7 +2186,7 @@ function App() {
     });
     const noShowsByPhone = Object.fromEntries(customers.filter(c => c.kind === 'phone').map(c => [c.phone, c.noShows]));
     // 分頁：被標記為教練的放「教練」，其餘週期預約放「週期」，其他放「臨打」
-    const tabOf = (c) => customerCategories[c.key] === 'coach' ? 'coach' : c.kind === 'bulk' ? 'bulk' : 'walkin';
+    const tabOf = (c) => customerCategories[c.key] ? 'coach' : c.kind === 'bulk' ? 'bulk' : 'walkin';
     const tabCounts = customers.reduce((n, c) => ({ ...n, [tabOf(c)]: (n[tabOf(c)] || 0) + 1 }), {});
     const term = customerSearch.trim().toLowerCase();
     const filteredCustomers = customers
@@ -2227,6 +2266,37 @@ function App() {
           </div>
 
           {/* 後台 - 預約列表 */}
+          {coachDepositAlerts.length > 0 && (
+            <div className="mb-6 bg-blue-950 rounded-2xl border-2 border-red-700 shadow-2xl overflow-hidden" role="status">
+              <div className="bg-red-950/60 px-4 py-3 border-b border-red-800 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <h3 className="text-red-300 font-bold flex items-center"><i className="fas fa-bell mr-2"></i>教練訂金提醒（{coachDepositAlerts.length} 筆）</h3>
+                <p className="text-xs text-blue-200">一般教練的週期訂場要在使用日前 3 天付訂金；逾期沒付可以取消那一次。</p>
+              </div>
+              <div className="divide-y divide-blue-800/60 max-h-72 overflow-y-auto custom-scrollbar">
+                {coachDepositAlerts.map(b => {
+                  const overdue = depositState(b) === 'overdue';
+                  return (
+                    <div key={b.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 text-sm">
+                        <span className={`px-2 py-0.5 rounded text-xs font-bold border ${overdue ? 'bg-red-900 text-red-300 border-red-700' : 'bg-yellow-900/60 text-yellow-300 border-yellow-700'}`}>{overdue ? '逾期未付，可取消' : '今天要付訂金'}</span>
+                        <span className="font-bold text-white">{b.name}</span>
+                        <span className="text-blue-200">{shortDate(b.date)}（{'日一二三四五六'[new Date(b.date).getDay()]}）</span>
+                        <span className="text-blue-200">{b.times.map(displayTime).join('、')}</span>
+                        <span className="text-blue-300">第 {b.court.join(', ')} 場</span>
+                      </div>
+                      <div className="flex gap-2">
+                        <button onClick={() => toggleConfirmStatus(b.id)} className="px-3 py-1.5 rounded-lg text-xs font-bold border bg-green-700 border-green-500 text-white hover:bg-green-600 transition-colors">已付訂金</button>
+                        {currentAdmin?.role === 'main' && (
+                          <button onClick={() => deleteRecords([b], `確定要取消這次預約嗎？\n\n${b.name}　${b.date}　${b.times.map(displayTime).join('、')}　第 ${b.court.join(', ')} 場\n訂金${overdue ? '已逾期' : '今天到期'}還沒付。\n\n只會取消這一次，其他週不受影響；場地會釋出給其他人預約。記得通知教練。`)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-red-700 bg-red-900 text-red-200 hover:bg-red-600 hover:text-white transition-colors">取消這次</button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {adminTab === 'list' && (
             <div className="bg-blue-950 rounded-2xl border border-blue-800 overflow-hidden shadow-2xl">
               <div className="bg-blue-900/50 p-4 border-b border-blue-800 flex flex-wrap items-center justify-between gap-3">
@@ -2246,7 +2316,7 @@ function App() {
                 <table className="w-full text-left text-sm text-blue-100 min-w-[960px]">
                   <thead className="bg-blue-900 text-yellow-500 font-semibold border-b-2 border-blue-800">
                     <tr>
-                      <th className="p-4 whitespace-nowrap w-24">狀態</th>
+                      <th className="p-4 whitespace-nowrap w-28">狀態</th>
                       <th className="p-4 whitespace-nowrap">類型</th>
                       <th className="p-4">預約時段</th>
                       <th className="p-4 whitespace-nowrap">預約場地</th>
@@ -2262,7 +2332,7 @@ function App() {
                     ) : (
                       bookingGroups.map(group => {
                         const { label, tag } = dateHeading(group.date);
-                        const groupPending = group.items.filter(b => !b.isConfirmed).length;
+                        const groupPending = group.items.filter(needsAttention).length;
                         return (
                       <React.Fragment key={group.date}>
                         <tr
@@ -2291,7 +2361,7 @@ function App() {
                               <div className={`w-6 h-6 rounded flex items-center justify-center border-2 transition-all mr-2 ${b.isConfirmed ? 'bg-green-500 border-green-500' : 'bg-blue-900 border-blue-600 group-hover:border-yellow-400'}`}>
                                 {b.isConfirmed && <i className="fas fa-check text-white text-[16px]"></i>}
                               </div>
-                              <span className={`text-xs font-bold ${b.isConfirmed ? 'text-green-400' : isUnpaidBulk(b) ? (b.date <= todayString ? 'text-red-300' : 'text-blue-300') : 'text-yellow-400 animate-pulse'}`}>{b.isConfirmed ? (b.isBulk ? '已付款' : '已完成') : isUnpaidBulk(b) ? '未付款' : '待確認'}</span>
+                              <span className={`text-xs font-bold ${b.isConfirmed ? 'text-green-400' : isUnpaidBulk(b) ? unpaidLabel(b).cls : 'text-yellow-400 animate-pulse'}`}>{b.isConfirmed ? (b.isBulk ? (coachTypeOf(b) === 'coach' ? '已付訂金' : '已付款') : '已完成') : isUnpaidBulk(b) ? unpaidLabel(b).text : '待確認'}</span>
                             </label>
                           </td>
                           <td className="p-4">
@@ -2388,7 +2458,7 @@ function App() {
                   </thead>
                   <tbody className="divide-y divide-blue-800/50">
                     {filteredCustomers.length === 0 ? (
-                      <tr><td colSpan="5" className="p-12 text-center text-blue-400 text-lg">{term ? '找不到符合的客人' : { walkin: '還沒有臨打客人', bulk: '還沒有週期預約', coach: '還沒有教練。到「臨打」或「週期」點兩下客人，再按「設為教練」' }[customerTab]}</td></tr>
+                      <tr><td colSpan="5" className="p-12 text-center text-blue-400 text-lg">{term ? '找不到符合的客人' : { walkin: '還沒有臨打客人', bulk: '還沒有週期預約', coach: '還沒有教練。到「臨打」或「週期」點兩下客人，再按「設為一般教練」或「設為駐館教練」' }[customerTab]}</td></tr>
                     ) : filteredCustomers.map(c => (
                       <React.Fragment key={c.key}>
                         <tr
@@ -2398,7 +2468,7 @@ function App() {
                           onClick={() => { if (isDoubleTap(c.key)) setExpandedPhone(expandedPhone === c.key ? null : c.key); }}
                           onKeyDown={e => { if (e.key === 'Enter') setExpandedPhone(expandedPhone === c.key ? null : c.key); }}
                           className={`cursor-pointer select-none transition-colors ${expandedPhone === c.key ? 'bg-blue-900/60' : 'hover:bg-blue-900/40'}`}>
-                          <td className="p-4 font-bold text-white">{expandedPhone === c.key ? <i className="fas fa-chevron-down mr-2 text-blue-400 text-[12px]"></i> : <i className="fas fa-chevron-right mr-2 text-blue-400 text-[12px]"></i>}{c.name}{(() => { const n = c.bookings.filter(b => isUnpaidBulk(b) && isBookingOver(b)).length; return n > 0 && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-900 text-red-300 border border-red-700 whitespace-nowrap">打完未付 {n} 次</span>; })()}</td>
+                          <td className="p-4 font-bold text-white">{expandedPhone === c.key ? <i className="fas fa-chevron-down mr-2 text-blue-400 text-[12px]"></i> : <i className="fas fa-chevron-right mr-2 text-blue-400 text-[12px]"></i>}{c.name}{customerCategories[c.key] === 'resident' && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-900 text-emerald-300 border border-emerald-700 whitespace-nowrap">駐館教練</span>}{customerCategories[c.key] === 'coach' && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-yellow-900/60 text-yellow-300 border border-yellow-700 whitespace-nowrap">一般教練</span>}{(() => { const n = c.bookings.filter(b => isUnpaidBulk(b) && isBookingOver(b) && coachTypeOf(b) !== 'resident').length; return n > 0 && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-900 text-red-300 border border-red-700 whitespace-nowrap">打完未付 {n} 次</span>; })()}</td>
                           <td className="p-4 font-mono text-blue-200">
                             {c.kind === 'bulk' && <span className="px-2 py-1 text-[10px] font-bold rounded bg-purple-900 text-purple-300 border border-purple-700 font-sans">週期預約</span>}
                             {c.kind === 'phone' && c.phone}
@@ -2429,9 +2499,12 @@ function App() {
                                     {c.kind === 'bulk' && currentAdmin?.role === 'main' && upcomingCount > 0 && (
                                       <button onClick={() => cancelSeries(c.name)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-red-700 bg-red-900 text-red-200 hover:bg-red-600 hover:text-white transition-colors">整批取消之後的預約</button>
                                     )}
-                                    <button onClick={() => toggleCoach(c.key)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${customerCategories[c.key] === 'coach' ? 'bg-blue-900 border-blue-600 text-blue-200 hover:border-yellow-400' : 'bg-emerald-800 border-emerald-500 text-white hover:bg-emerald-700'}`}>
-                                      {customerCategories[c.key] === 'coach' ? '取消教練' : '設為教練'}
-                                    </button>
+                                    {[['coach', '設為一般教練'], ['resident', '設為駐館教練']].filter(([type]) => customerCategories[c.key] !== type).map(([type, label]) => (
+                                      <button key={type} onClick={() => setCoachType(c.key, type)} className="px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors bg-emerald-800 border-emerald-500 text-white hover:bg-emerald-700">{label}</button>
+                                    ))}
+                                    {customerCategories[c.key] && (
+                                      <button onClick={() => setCoachType(c.key, null)} className="px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors bg-blue-900 border-blue-600 text-blue-200 hover:border-yellow-400">取消教練</button>
+                                    )}
                                   </div>
                                 </div>
                                 {history.length === 0 && <p className="text-xs text-blue-400">還沒有過去的預約紀錄。</p>}
@@ -2444,7 +2517,7 @@ function App() {
                                         <span className="text-blue-300">第 {b.court.join(', ')} 場地</span>
                                         {b.times.map(t => <span key={t} className="bg-blue-800 border border-blue-700 text-yellow-300 px-2 py-0.5 rounded text-xs whitespace-nowrap">{displayTime(t)}</span>)}
                                         {isUnpaidBulk(b)
-                                          ? <span className={`px-1.5 py-0.5 rounded text-xs font-bold border ${isBookingOver(b) ? 'bg-red-900 text-red-300 border-red-700' : 'bg-blue-900 text-blue-300 border-blue-700'}`}>{isBookingOver(b) ? '打完未付款' : '未付款'}</span>
+                                          ? <span className={`px-1.5 py-0.5 rounded text-xs font-bold border bg-blue-900 border-blue-700 ${unpaidLabel(b).cls}`}>{unpaidLabel(b).text}</span>
                                           : isExpiredUnconfirmed(b)
                                           ? <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-red-900 text-red-300 border border-red-700">過期未確認</span>
                                           : <span className={`text-xs font-bold ${b.isConfirmed ? 'text-green-400' : 'text-yellow-400'}`}>{b.isConfirmed ? '已確認' : '待確認'}</span>}
@@ -2453,7 +2526,7 @@ function App() {
                                       <div className="flex flex-wrap items-center gap-2">
                                         {b.isBulk && (
                                           <button onClick={() => toggleConfirmStatus(b.id)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${b.isConfirmed ? 'bg-blue-900 border-blue-600 text-blue-200 hover:border-yellow-400' : 'bg-green-700 border-green-500 text-white hover:bg-green-600'}`}>
-                                            {b.isConfirmed ? '改回未付款' : '標記已付款'}
+                                            {coachTypeOf(b) === 'coach' ? (b.isConfirmed ? '改回未付訂金' : '標記已付訂金') : b.isConfirmed ? '改回未付款' : '標記已付款'}
                                           </button>
                                         )}
                                         {canMark ? (
@@ -2892,16 +2965,17 @@ function App() {
 
                 {bulkData.mode === 'bulk' && (
                   <div>
-                    <span className="block text-sm font-medium text-blue-200 mb-1.5">付款方式</span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup" aria-label="付款方式">
-                      {[[false, '已先付清', '月繳、季繳…建立後每一週直接是「已付款」'], [true, '每次來打再付', '例如教練：每一週先是「未付款」，付了那一次再打勾']].map(([perVisit, label, hint]) => (
-                        <button key={label} type="button" role="radio" aria-checked={bulkData.payPerVisit === perVisit} onClick={() => setBulkData({ ...bulkData, payPerVisit: perVisit })}
-                          className={`text-left p-3 rounded-lg border-2 transition-all ${bulkData.payPerVisit === perVisit ? 'bg-yellow-500 border-yellow-400 text-ink' : 'bg-blue-900 border-blue-700 text-white hover:border-yellow-400'}`}>
+                    <span className="block text-sm font-medium text-blue-200 mb-1.5">預約對象與付款</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" role="radiogroup" aria-label="預約對象與付款">
+                      {[['paid', '一般週期', '月繳、季繳…已先付清'], ['coach', '一般教練', '每次使用日前 3 天付訂金，沒付會提醒'], ['resident', '駐館教練', '不用付訂金，直接排場']].map(([payer, label, hint]) => (
+                        <button key={payer} type="button" role="radio" aria-checked={bulkData.payer === payer} onClick={() => setBulkData({ ...bulkData, payer })}
+                          className={`text-left p-3 rounded-lg border-2 transition-all ${bulkData.payer === payer ? 'bg-yellow-500 border-yellow-400 text-ink' : 'bg-blue-900 border-blue-700 text-white hover:border-yellow-400'}`}>
                           <span className="block font-bold text-sm">{label}</span>
-                          <span className={`block text-[11px] mt-0.5 ${bulkData.payPerVisit === perVisit ? '' : 'text-blue-300'}`}>{hint}</span>
+                          <span className={`block text-[11px] mt-0.5 ${bulkData.payer === payer ? '' : 'text-blue-300'}`}>{hint}</span>
                         </button>
                       ))}
                     </div>
+                    {bulkData.payer !== 'paid' && <p className="text-[11px] text-blue-400 mt-1.5">建立後「{bulkData.name.trim() || '這個名稱'}」會自動放到客人名單的「教練」。</p>}
                   </div>
                 )}
 
