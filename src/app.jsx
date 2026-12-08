@@ -1604,6 +1604,58 @@ function App() {
     refreshAll();
   };
 
+  // 移動預約（僅主管理員）：改日期、時段、場地；姓名、電話、後五碼、確認狀態都不變
+  const [moveData, setMoveData] = useState(null); // { booking, date, times, courts }
+  const [moveSaving, setMoveSaving] = useState(false);
+  const openMove = (b) => setMoveData({ booking: b, date: b.date, times: [...b.times], courts: [...b.court] });
+  // 新位置的某一格不能用的原因（自己原本的位置不算衝突）
+  const moveCellIssue = (date, time, court) => {
+    if (isCourtBlockedByOpenPlay(date, time, court)) return '暢打保留';
+    const other = bookings.find(o => o.id !== moveData.booking.id && o.date === date && o.times.includes(time) && o.court.includes(court));
+    return other ? `${other.name} 已預約` : '';
+  };
+  const moveConflicts = moveData && moveData.date
+    ? moveData.times.flatMap(t => moveData.courts.map(c => {
+        const issue = moveCellIssue(moveData.date, t, c);
+        return issue ? `${displayTime(t)} 第 ${c} 場：${issue}` : null;
+      })).filter(Boolean)
+    : [];
+  const sortSlots = (arr) => [...arr].sort((a, b) => parseInt(a) - parseInt(b));
+  const moveUnchanged = moveData && moveData.date === moveData.booking.date
+    && sortSlots(moveData.times).join() === sortSlots(moveData.booking.times).join()
+    && sortSlots(moveData.courts).join() === sortSlots(moveData.booking.court).join();
+
+  const handleMove = async () => {
+    if (currentAdmin?.role !== 'main') { alert('只有主管理員可以移動預約！'); return; }
+    const { booking, date, times, courts } = moveData;
+    if (!date || times.length === 0 || courts.length === 0) { alert('請選擇日期、時段與場地'); return; }
+    if (date < todayString) { alert('不能移到今天以前的日期'); return; }
+    if (moveConflicts.length > 0 || moveUnchanged) return;
+    const newTimes = sortSlots(times);
+    const newCourts = sortSlots(courts);
+    const describe = (d, ts, cs) => `${d}　${ts.map(displayTime).join('、')}　第 ${cs.join(', ')} 場`;
+    if (!window.confirm(`確定要移動 ${booking.name} 的預約嗎？\n\n原本：${describe(booking.date, booking.times, booking.court)}\n改成：${describe(date, newTimes, newCourts)}\n\n記得通知客人新的時間與場地。`)) return;
+    setMoveSaving(true);
+    const { error } = await db.rpc('move_booking', { p_id: booking.id, p_date: date, p_times: newTimes, p_courts: newCourts });
+    setMoveSaving(false);
+    refreshAll();
+    if (error) {
+      if (/move_booking|PGRST202/.test(`${error.message} ${error.code}`)) {
+        alert('資料庫還沒有移動預約功能，請先在 Supabase 執行 014_move_booking.sql');
+      } else if (/INVALID_DATE/.test(error.message)) {
+        alert('不能移到今天以前的日期');
+      } else if (/NOT_FOUND/.test(error.message)) {
+        alert('找不到這筆預約，可能已經被刪除了。');
+        setMoveData(null);
+      } else {
+        alert(errorText(error));
+      }
+      return;
+    }
+    setMoveData(null);
+    setOpenDates(prev => ({ ...prev, [date]: true }));
+  };
+
   // 先更新畫面再寫入資料庫，失敗就重新讀取
   const updateBooking = async (id, changes, dbChanges) => {
     setAdminBookings(prev => prev.map(b => b.id === id ? { ...b, ...changes } : b));
@@ -2252,6 +2304,7 @@ function App() {
                           {currentAdmin?.role === 'main' && (
                             <td className="p-4 text-center">
                               <div className="flex items-center justify-center gap-1">
+                                <button onClick={() => openMove(b)} className="px-2 py-1 text-[11px] font-bold text-blue-100 border border-blue-600 bg-blue-900 hover:border-yellow-400 hover:text-yellow-300 rounded-lg whitespace-nowrap inline-flex items-center" title="改日期、時段或場地"><i className="fas fa-arrows-alt mr-1"></i>移動</button>
                                 <button onClick={() => deleteBooking(b.id)} className="p-2 text-red-400 hover:bg-red-500 hover:text-white rounded-lg transition-all inline-flex items-center shadow-sm" title={b.isBulk ? '只刪除這一筆' : '刪除'}><i className="fas fa-trash-alt text-[18px]"></i></button>
                                 {b.isBulk && <button onClick={() => cancelSeries(b.name)} className="px-2 py-1 text-[11px] font-bold text-red-300 border border-red-800 bg-red-950/60 hover:bg-red-600 hover:text-white rounded-lg whitespace-nowrap" title="取消這個週期預約還沒打的全部場次">整批取消</button>}
                               </div>
@@ -2682,6 +2735,84 @@ function App() {
         </div>
 
         {/* 後台 MODAL: 新增預約（單次 / 週期） */}
+        {moveData && (
+          <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={() => !moveSaving && setMoveData(null)}>
+            <div role="dialog" aria-modal="true" aria-labelledby="move-title" className="bg-blue-950 rounded-2xl w-full max-w-2xl border border-blue-700 shadow-2xl max-h-[90vh] overflow-y-auto custom-scrollbar" onClick={e => e.stopPropagation()}>
+              <div className="p-5 border-b border-blue-800 flex justify-between items-center bg-blue-900/50 rounded-t-2xl">
+                <h3 id="move-title" className="text-xl font-bold text-yellow-400 flex items-center">
+                  <i className="fas fa-arrows-alt mr-2 text-[20px]"></i> 移動預約
+                </h3>
+                <button onClick={() => setMoveData(null)} aria-label="關閉" className="text-blue-300 hover:text-white bg-blue-900 hover:bg-red-500 rounded-full p-1.5 transition-colors"><i className="fas fa-times text-[20px]"></i></button>
+              </div>
+
+              <div className="p-6 space-y-5">
+                <div className="bg-blue-900 border border-blue-700 rounded-lg p-4 text-sm">
+                  <p className="text-white font-bold text-base mb-1">{moveData.booking.name} <span className="text-blue-300 font-mono font-normal text-sm ml-1">{moveData.booking.userPhone}</span></p>
+                  <p className="text-blue-200">原本：{moveData.booking.date}　{moveData.booking.times.map(displayTime).join('、')}　第 {moveData.booking.court.join(', ')} 場</p>
+                  <p className="text-blue-400 text-xs mt-1">姓名、電話、匯款後五碼與確認狀態都不會改變。</p>
+                </div>
+
+                <div>
+                  <label htmlFor="move-date" className="block text-sm font-medium text-blue-200 mb-1.5">新日期</label>
+                  <input id="move-date" type="date" min={todayString} value={moveData.date} onChange={e => setMoveData({ ...moveData, date: e.target.value })} className="w-full bg-blue-900 border border-blue-700 rounded-lg p-3 text-white focus:border-yellow-400 focus:outline-none cursor-pointer" />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-blue-200 mb-2">新時段 (可複選)</label>
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 max-h-48 overflow-y-auto custom-scrollbar pr-2">
+                    {allTimeSlots.map(time => {
+                      const selected = moveData.times.includes(time);
+                      const full = !!moveData.date && ['1', '2', '3', '4'].every(c => moveCellIssue(moveData.date, time, c));
+                      return (
+                        <button key={time} type="button" onClick={() => {
+                          const times = selected ? moveData.times.filter(t => t !== time) : [...moveData.times, time];
+                          setMoveData({ ...moveData, times });
+                        }} className={`py-2 px-1 rounded-lg border text-xs font-medium transition-colors ${selected ? 'bg-yellow-500 border-yellow-400 text-ink' : full ? 'bg-blue-950 border-blue-800 text-blue-500 line-through' : 'bg-blue-900 border-blue-700 text-blue-100 hover:border-yellow-400'}`}>
+                          {displayTime(time)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-blue-400 mt-1.5">劃線的時段四個場地都沒空。</p>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-blue-200 mb-2">新場地 (可複選)</label>
+                  <div className="grid grid-cols-4 gap-2 sm:gap-3">
+                    {['1', '2', '3', '4'].map(c => {
+                      const selected = moveData.courts.includes(c);
+                      const issue = moveData.date ? moveData.times.map(t => moveCellIssue(moveData.date, t, c)).find(Boolean) : '';
+                      return (
+                        <button key={c} type="button" onClick={() => {
+                          const courts = selected ? moveData.courts.filter(x => x !== c) : [...moveData.courts, c];
+                          setMoveData({ ...moveData, courts });
+                        }} className={`py-2.5 rounded-lg border-2 font-bold transition-all flex flex-col items-center leading-tight ${selected ? (issue ? 'bg-red-600 border-red-400 text-white' : 'bg-yellow-500 border-yellow-400 text-ink') : issue ? 'bg-blue-950 border-blue-800 text-blue-500' : 'bg-blue-900 border-blue-700 text-white hover:border-yellow-400'}`}>
+                          第 {c} 場
+                          <span className="text-[10px] font-medium mt-0.5">{issue ? '有衝突' : '空'}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {moveConflicts.length > 0 && (
+                  <div className="bg-red-950/50 border border-red-800 rounded-lg p-4">
+                    <h4 className="text-red-400 font-bold flex items-center mb-2"><i className="fas fa-exclamation-triangle mr-1 text-[18px]"></i> 新位置有衝突，不能移動</h4>
+                    <ul className="text-xs text-red-300 list-disc list-inside max-h-24 overflow-y-auto custom-scrollbar">
+                      {moveConflicts.map((msg, i) => <li key={i}>{msg}</li>)}
+                    </ul>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-5 border-t border-blue-800 flex justify-end gap-3 bg-blue-900/30 rounded-b-2xl">
+                <button onClick={() => setMoveData(null)} className="px-5 py-2 rounded-lg text-blue-200 hover:text-white hover:bg-blue-800 transition-colors">取消</button>
+                <button onClick={handleMove} disabled={moveSaving || moveUnchanged || moveConflicts.length > 0 || !moveData.date || moveData.times.length === 0 || moveData.courts.length === 0} className="px-6 py-2 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400 transition-colors shadow-lg disabled:opacity-40 disabled:cursor-not-allowed">{moveSaving ? '移動中…' : '確定移動'}</button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {showBulkModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm custom-scrollbar overflow-y-auto">
             <div className="bg-blue-950 w-full max-w-2xl rounded-2xl border border-blue-700 shadow-2xl my-8 relative">

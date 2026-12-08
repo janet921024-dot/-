@@ -33,3 +33,4 @@ npm run build
 11. `supabase/011_goods_items.sql`：羽球用品改成逐項登記（分類、商品名稱、數量、單價），儲存與刪除一次完成
 12. `supabase/012_drinks.sql`：財務報表加上飲料（大水、小水、其他）的數量與單價
 13. `supabase/013_database_usage.sql`：資料庫用量（每週自動檢查與後台「設定」顯示空間，快不夠時提醒）
+14. `supabase/014_move_booking.sql`：後台「移動」預約（主管理員改日期、時段、場地）
