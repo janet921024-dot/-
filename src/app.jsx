@@ -1260,7 +1260,8 @@ function App() {
       }
     });
 
-    // 有人預約、管理員修改時即時更新；另外每分鐘與切回頁面時再同步一次
+    // 有人預約、管理員修改時即時更新；另外定時與切回頁面時再同步一次
+    // 後台每次同步會讀全部預約，所以改成 5 分鐘一次以節省 Supabase 流量（有變動時仍即時更新）；客人網頁只讀 7 天內的場地，維持 1 分鐘
     let timer = null;
     const refreshSoon = () => {
       clearTimeout(timer);
@@ -1273,7 +1274,7 @@ function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'shop_settings' }, refreshSoon)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'customer_categories' }, refreshSoon)
       .subscribe();
-    const poll = setInterval(refreshSoon, 60000);
+    const poll = setInterval(refreshSoon, IS_ADMIN_PAGE ? 5 * 60000 : 60000);
     // 手機切到其他 App 再回來時，連線多半已被系統切斷：馬上重新連線並更新場地資料
     const onVisible = () => { if (document.visibilityState === 'visible') refreshSoon(); };
     window.addEventListener('focus', refreshSoon);
