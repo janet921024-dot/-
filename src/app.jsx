@@ -470,6 +470,20 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
     }
     if (items.length > 100) { setEntryNotice('一天最多登記 100 項商品'); return; }
     setEntryBusy(true);
+    // 副管理員可能在你打開這一天之後登記了飲料或用品：先確認，避免用舊的數字蓋掉
+    const { data: latest } = await db.from('daily_income').select('updated_at').eq('date', record.date).maybeSingle();
+    const loaded = incomeRows[record.date];
+    if (latest && latest.updated_at !== loaded?.updated_at) {
+      setEntryBusy(false);
+      if (!window.confirm(`${record.date} 的登記在你打開之後有人更新過（可能是副管理員登記了飲料或用品）。\n\n按「確定」：用你畫面上的數字儲存（會蓋掉對方剛登記的）。\n按「取消」：先載入最新的登記，你剛剛改的數字要重新輸入。`)) {
+        setDirty(false);
+        clearDraft();
+        await loadRange(record.date, record.date);
+        setEntryNotice(`已載入 ${record.date} 最新的登記，請確認後再修改`);
+        return;
+      }
+      setEntryBusy(true);
+    }
     const { error } = await db.rpc('save_daily_income', {
       p_date: record.date, p_student_people: record.student_people, p_student_price: record.student_price,
       p_adult_people: record.adult_people, p_adult_price: record.adult_price, p_note: record.note, p_items: items,
@@ -968,6 +982,170 @@ function FinanceReport({ bookings, customerCategories, getOpenPlayCourts, getOpe
         「場地使用率」＝預約場時 ÷ 可預約場時（營業時間 × 4 個場地，扣掉保留給暢打的時段），單月報表包含本月還沒到的日期。報表只讀取預約資料，不會修改任何預約。
       </p>
     </div>
+  );
+}
+
+// ===================== 副管理員：每日登記（只能登記今天的飲料與羽球用品） =====================
+// 透過 get_today_sales / save_today_sales（supabase/018_staff_daily_sales.sql）讀寫，看不到財務報表與暢打人數。
+function DailySales() {
+  const fieldCls = 'w-full bg-blue-900 border border-blue-700 rounded-lg p-2.5 text-white tabular-nums focus:outline-none focus:border-yellow-400';
+  const toInt = (v) => (String(v).trim() === '' ? 0 : Number(v));
+  let itemKey = 0;
+  const newItem = (it = {}) => ({ k: `${Date.now()}-${itemKey++}-${Math.random()}`, category: 'shuttle', name: '', qty: '1', price: '', ...it });
+  const [day, setDay] = useState('');
+  const [counts, setCounts] = useState(() => Object.fromEntries(DRINK_TYPES.map(t => [t.key, 0])));
+  const [prices, setPrices] = useState(() => Object.fromEntries(DRINK_TYPES.map(t => [t.key, String(t.defaultPrice)])));
+  const [items, setItems] = useState([newItem()]);
+  const [known, setKnown] = useState({});
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [missing, setMissing] = useState(false);
+  const [saved, setSaved] = useState(false); // 今天已經有登記
+
+  const load = async () => {
+    const { data, error } = await db.rpc('get_today_sales');
+    if (error) { setMissing(/get_today_sales|PGRST202|schema cache/.test(`${error.message} ${error.code}`)); if (!/get_today_sales|PGRST202|schema cache/.test(`${error.message} ${error.code}`)) setNotice(errorText(error)); return; }
+    setMissing(false);
+    setDay(data.date);
+    const src = data.today || data.last_prices || {};
+    setCounts(Object.fromEntries(DRINK_TYPES.map(t => [t.key, data.today ? data.today[`${t.key}_qty`] || 0 : 0])));
+    setPrices(Object.fromEntries(DRINK_TYPES.map(t => [t.key, String(src[`${t.key}_price`] ?? t.defaultPrice)])));
+    const rows = (data.items || []).map(it => newItem({ category: it.category, name: it.item_name, qty: String(it.quantity), price: String(it.unit_price) }));
+    setItems(rows.length ? rows : [newItem()]);
+    setKnown(Object.fromEntries((data.known_items || []).map(it => [it.item_name, it])));
+    setSaved(!!data.today);
+    setDirty(false);
+  };
+  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  const touch = () => { setDirty(true); setNotice(''); };
+  const step = (key, d) => { touch(); setCounts(c => ({ ...c, [key]: Math.min(1000, Math.max(0, (c[key] || 0) + d)) })); };
+  const setItem = (k, patch) => { touch(); setItems(list => list.map(it => (it.k === k ? { ...it, ...patch } : it))); };
+  const addItem = () => { touch(); setItems(list => [...list, newItem({ category: list.length ? list[list.length - 1].category : 'shuttle' })]); };
+  const removeItem = (k) => { touch(); setItems(list => (list.length > 1 ? list.filter(it => it.k !== k) : [newItem()])); };
+  const changeName = (it, name) => {
+    const kn = known[name.trim()];
+    setItem(it.k, kn && it.price === '' ? { name, category: kn.category, price: String(kn.unit_price) } : { name });
+  };
+  const numField = (props) => <input type="text" inputMode="numeric" autoComplete="off" {...props} onChange={e => props.onChange(digitsOnly(e.target.value, props['data-max'] || 7))} className={`${fieldCls} ${props.className || ''}`} />;
+  const filled = items.filter(it => it.name.trim() || it.price !== '');
+  const drinksTotal = DRINK_TYPES.reduce((s, t) => s + (counts[t.key] || 0) * toInt(prices[t.key]), 0);
+  const goodsTotal = filled.reduce((s, it) => s + toInt(it.qty) * toInt(it.price), 0);
+
+  const save = async (e) => {
+    e.preventDefault();
+    if (DRINK_TYPES.some(t => toInt(prices[t.key]) > 10000)) { setNotice('飲料單價太大了，請再確認一次'); return; }
+    const list = [];
+    for (const [i, it] of filled.entries()) {
+      const n = `第 ${i + 1} 項商品`;
+      if (!it.name.trim()) { setNotice(`${n}請填商品名稱`); return; }
+      if (it.price === '') { setNotice(`${n}（${it.name.trim()}）請填單價`); return; }
+      if (toInt(it.qty) < 1) { setNotice(`${n}（${it.name.trim()}）數量至少 1`); return; }
+      if (toInt(it.qty) > 1000 || toInt(it.price) > 1000000) { setNotice(`${n}（${it.name.trim()}）的數量或單價太大了，請再確認一次`); return; }
+      list.push({ category: it.category, item_name: it.name.trim(), quantity: toInt(it.qty), unit_price: toInt(it.price) });
+    }
+    if (list.length > 100) { setNotice('一天最多登記 100 項商品'); return; }
+    setBusy(true);
+    const { error } = await db.rpc('save_today_sales', {
+      p_items: list,
+      ...Object.fromEntries(DRINK_TYPES.flatMap(t => [[`p_${t.key}_qty`, counts[t.key] || 0], [`p_${t.key}_price`, toInt(prices[t.key])]])),
+    });
+    setBusy(false);
+    if (error) {
+      setNotice(/save_today_sales|PGRST202|schema cache/.test(`${error.message} ${error.code}`) ? '資料庫還沒有每日登記功能，請主管理員先在 Supabase 執行 018_staff_daily_sales.sql' : errorText(error));
+      return;
+    }
+    await load();
+    setNotice(`已儲存今天（${day}）的登記：飲料 ${money(drinksTotal)}，用品 ${list.length} 項 ${money(goodsTotal)}`);
+  };
+
+  return (
+    <form onSubmit={save} className="bg-blue-950 rounded-2xl border border-blue-800 p-4 sm:p-5 space-y-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-white font-bold text-lg"><i className="fas fa-cash-register text-yellow-500 mr-2"></i>今天的飲料與用品登記{day && <span className="text-blue-300 font-normal text-sm ml-2">{day}</span>}</h3>
+        <p className="text-xs text-blue-400">只能登記今天；以前的帳由主管理員修改</p>
+      </div>
+      {missing && <p className="text-sm text-yellow-300 bg-yellow-500/10 border border-yellow-500/30 rounded-lg p-3">資料庫還沒有每日登記功能，請主管理員先在 Supabase 執行 018_staff_daily_sales.sql。</p>}
+      {dirty && <p className="text-xs font-bold text-yellow-300"><i className="fas fa-circle-exclamation mr-1"></i>有還沒儲存的修改，記得按下面的「{saved ? '更新今天的登記' : '儲存'}」</p>}
+      <fieldset className="border border-blue-800 rounded-xl p-3">
+        <legend className="px-1 text-sm font-bold text-white">飲料</legend>
+        <div className="divide-y divide-blue-800/60">
+          {DRINK_TYPES.map(t => {
+            const n = counts[t.key] || 0;
+            return (
+              <div key={t.key} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5">
+                <span className="w-10 text-sm font-bold text-blue-100">{t.label}</span>
+                <div className="flex items-center">
+                  <button type="button" onClick={() => step(t.key, -1)} disabled={n === 0} aria-label={`${t.label}減 1`} className="w-11 h-11 rounded-l-lg bg-blue-900 border border-blue-700 text-blue-200 hover:bg-blue-800 disabled:opacity-40"><i className="fas fa-minus"></i></button>
+                  <output aria-live="polite" aria-label={`${t.label}數量`} className="w-14 h-11 flex items-center justify-center border-y border-blue-700 bg-blue-950 text-xl font-extrabold text-white tabular-nums">{n}</output>
+                  <button type="button" onClick={() => step(t.key, 1)} disabled={n >= 1000} aria-label={`${t.label}加 1`} className="w-11 h-11 rounded-r-lg bg-yellow-500 text-ink hover:bg-yellow-400 disabled:opacity-40"><i className="fas fa-plus"></i></button>
+                </div>
+                <span className="ml-auto sm:order-last text-sm text-white font-bold tabular-nums whitespace-nowrap">{money(n * toInt(prices[t.key]))}</span>
+                <div className="basis-full sm:basis-auto flex items-center gap-2 pl-[3.25rem] sm:pl-0">
+                  <span className="text-sm text-blue-300 whitespace-nowrap">{t.unit} × 單價</span>
+                  <div className="w-20">{numField({ 'aria-label': `${t.label}單價（元）`, placeholder: '0', 'data-max': 5, value: prices[t.key], onChange: v => { touch(); setPrices(p => ({ ...p, [t.key]: v })); } })}</div>
+                  <span className="text-sm text-blue-300">元</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <p className="text-xs text-blue-400 mt-2">賣出一瓶就按一下 ＋，按錯了按 －。</p>
+      </fieldset>
+      <fieldset className="border border-blue-800 rounded-xl p-3">
+        <legend className="px-1 text-sm font-bold text-white">羽球用品銷售</legend>
+        <datalist id="staff-goods-names">{Object.keys(known).sort().map(n => <option key={n} value={n} />)}</datalist>
+        <div className="space-y-3">
+          {items.map((it, i) => {
+            const lab = `block text-xs text-blue-300 mb-1 ${i ? 'sm:sr-only' : ''}`;
+            const sub = it.price === '' ? '' : (toInt(it.qty) * toInt(it.price)).toLocaleString('zh-TW');
+            return (
+              <div key={it.k} className="grid grid-cols-12 gap-2 items-end pb-3 border-b border-blue-800/60 last:border-0 last:pb-0 sm:pb-0 sm:border-0">
+                <div className="col-span-4 sm:col-span-2">
+                  <label htmlFor={`staff-cat-${it.k}`} className={lab}>分類</label>
+                  <select id={`staff-cat-${it.k}`} value={it.category} onChange={e => setItem(it.k, { category: e.target.value })} className={`${fieldCls} px-1.5`}>
+                    {GOODS_TYPES.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
+                  </select>
+                </div>
+                <div className="col-span-8 sm:col-span-4">
+                  <label htmlFor={`staff-name-${it.k}`} className={lab}>商品名稱</label>
+                  <input id={`staff-name-${it.k}`} type="text" list="staff-goods-names" maxLength={60} placeholder="例：YONEX AS-05" value={it.name} onChange={e => changeName(it, e.target.value)} className={fieldCls} />
+                </div>
+                <div className="col-span-3 sm:col-span-1">
+                  <label htmlFor={`staff-qty-${it.k}`} className={lab}>數量</label>
+                  {numField({ id: `staff-qty-${it.k}`, 'data-max': 4, value: it.qty, onChange: v => setItem(it.k, { qty: v }) })}
+                </div>
+                <div className="col-span-4 sm:col-span-2">
+                  <label htmlFor={`staff-price-${it.k}`} className={lab}>單價（元）</label>
+                  {numField({ id: `staff-price-${it.k}`, placeholder: '0', value: it.price, onChange: v => setItem(it.k, { price: v }) })}
+                </div>
+                <div className="col-span-3 sm:col-span-2">
+                  <span className={lab}>小計</span>
+                  <p className="py-2.5 text-white tabular-nums text-right whitespace-nowrap">{sub || '—'}</p>
+                </div>
+                <div className="col-span-2 sm:col-span-1 text-right">
+                  <button type="button" onClick={() => removeItem(it.k)} aria-label={`移除第 ${i + 1} 項商品`} className="w-10 h-[42px] rounded-lg bg-blue-900 border border-blue-700 text-blue-300 hover:bg-red-700 hover:text-white hover:border-red-600"><i className="fas fa-xmark"></i></button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <button type="button" onClick={addItem} className="mt-3 px-3 py-2 rounded-lg text-sm font-bold bg-blue-800 text-blue-100 border border-blue-600 hover:bg-blue-700"><i className="fas fa-plus mr-1 text-[13px]"></i> 新增商品</button>
+        <p className="text-xs text-blue-400 mt-2">輸入以前賣過的商品名稱時可以直接選，會帶入上次的分類與單價。沒有賣東西就留空。</p>
+      </fieldset>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-blue-200 tabular-nums">飲料 <span className="text-white font-bold">{money(drinksTotal)}</span>　＋ 用品 <span className="text-white font-bold">{money(goodsTotal)}</span></p>
+        <button type="submit" disabled={busy || missing || !day} className="px-6 py-2.5 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400 disabled:opacity-50">{busy ? '儲存中…' : saved ? '更新今天的登記' : '儲存'}</button>
+      </div>
+      {notice && <p className="text-sm text-blue-100 bg-blue-900 border border-blue-700 rounded-lg p-3" role="status">{notice}</p>}
+    </form>
   );
 }
 
@@ -2323,6 +2501,11 @@ function App() {
                     <i className="fas fa-chart-bar text-[16px] mr-2"></i> 財務報表
                   </button>
                 )}
+                {currentAdmin?.role === 'sub' && (
+                  <button onClick={() => setAdminTab('sales')} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'sales' ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
+                    <i className="fas fa-cash-register text-[16px] mr-2"></i> 每日登記
+                  </button>
+                )}
                 {currentAdmin?.role === 'main' && (
                   <button onClick={() => { setAdminTab('openplay'); setEditingOpCourts(getOpenPlayCourts(opManageDate)); }} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'openplay' ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
                     <BadmintonIcon className="text-[16px] mr-2" /> 暢打管理
@@ -2497,6 +2680,8 @@ function App() {
           )}
 
           {/* 後台 - 財務報表（僅主管理員；只讀取資料） */}
+          {adminTab === 'sales' && currentAdmin?.role === 'sub' && <DailySales />}
+
           {adminTab === 'finance' && currentAdmin?.role === 'main' && (
             <FinanceReport bookings={bookings} customerCategories={customerCategories} getOpenPlayCourts={getOpenPlayCourts} getOpenPlayTimes={getOpenPlayTimes} todayString={todayString} />
           )}
