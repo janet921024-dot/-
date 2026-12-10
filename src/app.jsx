@@ -2493,9 +2493,11 @@ function App() {
                 <button onClick={() => setAdminTab('calendar')} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'calendar' ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
                   <i className="fas fa-calendar-day text-[16px] mr-2"></i> 檔期表
                 </button>
+                {currentAdmin?.role === 'main' && (
                 <button onClick={() => setAdminTab('customers')} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'customers' ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
                   <i className="fas fa-users text-[16px] mr-2"></i> 客人名單
                 </button>
+                )}
                 {currentAdmin?.role === 'main' && (
                   <button onClick={() => setAdminTab('finance')} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'finance' ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
                     <i className="fas fa-chart-bar text-[16px] mr-2"></i> 財務報表
@@ -2582,7 +2584,7 @@ function App() {
                 <button onClick={() => setListFilter('regular')} className={`px-4 py-1.5 rounded-full text-sm font-bold whitespace-nowrap transition-colors ${listFilter === 'regular' ? 'bg-yellow-500 text-ink' : 'bg-blue-900 border border-blue-700 text-blue-300 hover:text-white'}`}>臨打預約</button>
                 <button onClick={() => setListFilter('bulk')} className={`px-4 py-1.5 rounded-full text-sm font-bold whitespace-nowrap transition-colors ${listFilter === 'bulk' ? 'bg-yellow-500 text-ink' : 'bg-blue-900 border border-blue-700 text-blue-300 hover:text-white'}`}>週期預約</button>
               </div>
-                <p className="text-xs text-blue-300">在日期上<b className="text-yellow-400">點兩下</b>查看當天預約 · 以前的紀錄請到「客人名單」查看</p>
+                <p className="text-xs text-blue-300">在日期上<b className="text-yellow-400">點兩下</b>查看當天預約{currentAdmin?.role === 'main' && ' · 以前的紀錄請到「客人名單」查看'}</p>
               </div>
 
               <div className="overflow-x-auto">
@@ -2687,7 +2689,7 @@ function App() {
           )}
 
           {/* 後台 - 客人名單 */}
-          {adminTab === 'customers' && (
+          {adminTab === 'customers' && currentAdmin?.role === 'main' && (
             <div className="bg-blue-950 rounded-2xl border border-blue-800 overflow-hidden shadow-2xl">
               <div className="px-4 pt-4 bg-blue-900/50 flex gap-2 overflow-x-auto custom-scrollbar" role="tablist" aria-label="客人分類">
                 {[['walkin', '臨打'], ['bulk', '週期'], ['coach', '教練']].map(([tab, label]) => (
