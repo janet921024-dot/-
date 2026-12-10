@@ -1177,7 +1177,7 @@ function App() {
     try { localStorage.setItem('champion_contact', JSON.stringify(contact)); } catch (e) {}
   };
 
-  // 主管理員只在目前這個分頁保持登入：關掉分頁或瀏覽器後要重新登入
+  // 管理員只在目前這個分頁保持登入：關掉分頁或瀏覽器後要重新登入（主管理員在自己的裝置勾「保持登入」除外）
   const markMainSession = (on) => {
     try {
       if (on) sessionStorage.setItem('champion_main_session', '1');
@@ -1194,8 +1194,8 @@ function App() {
       else localStorage.removeItem('champion_main_trusted');
     } catch (e) {}
   };
-  const hasMainSession = () => {
-    if (isTrustedDevice()) return true;
+  const hasMainSession = (role) => {
+    if (role === 'main' && isTrustedDevice()) return true;
     try { return sessionStorage.getItem('champion_main_session') === '1'; } catch (e) { return false; }
   };
 
@@ -1431,8 +1431,8 @@ function App() {
       db.auth.getSession().then(async ({ data }) => {
         if (!data.session) return;
         const { data: role } = await db.rpc('admin_role');
-        // 主管理員上次的登入不延續到新的分頁或重新開啟的瀏覽器
-        if (role === 'main' && !hasMainSession()) {
+        // 上次的登入不延續到新的分頁或重新開啟的瀏覽器（主管理員勾「保持登入」的裝置除外）
+        if (!hasMainSession(role)) {
           await db.auth.signOut({ scope: 'local' });
           return;
         }
@@ -1708,6 +1708,8 @@ function App() {
       setRememberedEmail('');
       setAdminEmail('');
     } else {
+      // 副管理員：記住 Email，但關掉分頁就登出
+      markMainSession(true);
       saveAdminEmail(adminEmail.trim());
       setRememberedEmail(adminEmail.trim());
     }
@@ -1763,7 +1765,7 @@ function App() {
       window.history.replaceState(null, '', window.location.pathname);
       const ok = await enterAdmin(true);
       if (!ok) setView('admin-login');
-      else if (adminRef.current?.role === 'main') markMainSession(true);
+      else markMainSession(true);
     }
   };
 
@@ -2400,7 +2402,7 @@ function App() {
               <label className="flex items-start gap-2.5 bg-blue-900/40 border border-blue-800 rounded-xl px-3 py-2.5 cursor-pointer">
                 <input type="checkbox" checked={keepLoggedIn} onChange={e => setKeepLoggedIn(e.target.checked)} className="mt-0.5 w-5 h-5 accent-yellow-500 shrink-0" />
                 <span className="text-sm text-blue-100 leading-snug">這是我自己的電腦或手機，<b>保持登入</b>
-                  <span className="block text-xs text-blue-400 mt-0.5">主管理員勾了之後，這台裝置關掉也不用重新登入。櫃台等共用電腦請不要勾。</span>
+                  <span className="block text-xs text-blue-400 mt-0.5">只對主管理員有效：勾了之後，這台裝置關掉也不用重新登入。櫃台等共用電腦請不要勾。</span>
                 </span>
               </label>
               {loginError && <p className="text-red-400 text-sm text-center font-medium">{loginError}</p>}
