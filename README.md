@@ -38,3 +38,4 @@ npm run build
 16. `supabase/016_coach_types.sql`：教練分成一般教練（要付訂金）與駐館教練（不用訂金）
 17. `supabase/017_coach_main_only.sql`：教練分類只有主管理員可以設定
 18. `supabase/018_staff_daily_sales.sql`：副管理員「每日登記」（只能登記今天的飲料與羽球用品）
+19. `supabase/019_sub_admin_devices.sql`：副管理員只能在主管理員授權過的電腦使用後台

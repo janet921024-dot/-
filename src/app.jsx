@@ -19,7 +19,22 @@ const SUPABASE_KEY = 'sb_publishable_j_inm_0LgaLkZULSkHx9Kg_odk2hljY';
 // lock 不使用瀏覽器的跨分頁排隊：手機會凍結背景分頁，若凍結時正好排在隊伍裡，
 // 其他分頁的登入、預約會一直等下去（Supabase 已知問題）。
 const noLock = (name, acquireTimeout, fn) => fn();
+// 後台：每台裝置一組隨機的裝置代碼，每次連線都帶著（副管理員只能在主管理員授權過的裝置使用，見 supabase/019）
+const DEVICE_TOKEN = (() => {
+  if (!IS_ADMIN_PAGE) return '';
+  try {
+    let t = localStorage.getItem('champion_device_token');
+    if (!t || !/^[0-9a-f]{48}$/.test(t)) {
+      const a = new Uint8Array(24);
+      crypto.getRandomValues(a);
+      t = Array.from(a, x => x.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem('champion_device_token', t);
+    }
+    return t;
+  } catch (e) { return ''; }
+})();
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+  ...(DEVICE_TOKEN ? { global: { headers: { 'x-device-token': DEVICE_TOKEN } } } : {}),
   auth: IS_ADMIN_PAGE
     // 後台：保存登入狀態，並處理重設密碼信的連結
     ? { lock: noLock }
@@ -1384,6 +1399,15 @@ function App() {
   };
 
   const loadAdmin = async () => {
+    // 副管理員：這台裝置被取消授權時登出
+    if (adminRef.current?.role === 'sub') {
+      const { data: role, error: roleError } = await db.rpc('admin_role');
+      if (!roleError && !role) {
+        await db.auth.signOut({ scope: 'local' });
+        alert('這台電腦已經沒有副管理員權限（可能被取消授權），請聯絡主管理員。');
+        return;
+      }
+    }
     const { data, error } = await fetchAll(() => db.from('bookings').select('*').order('date').order('id'));
     if (!error) {
       const rows = data.map(fromRow);
@@ -1407,7 +1431,13 @@ function App() {
 
   // 確認登入的帳號是管理員，才進入後台
   const enterAdmin = async (goToPanel) => {
-    const { data: role, error } = await db.rpc('admin_role');
+    // 副管理員在沒授權的裝置：回傳 'unapproved'（還沒執行 019 時改用 admin_role）
+    let { data: role, error } = await db.rpc('admin_login_status');
+    if (error && /admin_login_status|PGRST202/.test(`${error.message} ${error.code}`)) ({ data: role, error } = await db.rpc('admin_role'));
+    if (role === 'sub_unapproved') {
+      await db.auth.signOut({ scope: 'local' });
+      return 'unapproved';
+    }
     if (error || !role) {
       await db.auth.signOut({ scope: 'local' });
       return false;
@@ -1688,6 +1718,10 @@ function App() {
     }
     const ok = await enterAdmin(true);
     setAuthBusy(false);
+    if (ok === 'unapproved') {
+      setLoginError('副管理員只能在店裡授權過的電腦登入。請主管理員在這台電腦登入後台 → 設定 →「授權這台電腦」。');
+      return;
+    }
     if (!ok) {
       setLoginError('這個帳號沒有後台權限');
       return;
@@ -1764,7 +1798,7 @@ function App() {
     if (view === 'reset-password') {
       window.history.replaceState(null, '', window.location.pathname);
       const ok = await enterAdmin(true);
-      if (!ok) setView('admin-login');
+      if (ok !== true) { setView('admin-login'); if (ok === 'unapproved') setLoginError('密碼已更新。副管理員只能在店裡授權過的電腦登入，請到那台電腦用新密碼登入。'); }
       else markMainSession(true);
     }
   };
@@ -1788,8 +1822,33 @@ function App() {
     // 資料庫用量（supabase/013_database_usage.sql；還沒執行就不顯示）
     const usage = await db.rpc('database_usage');
     setDbUsage(usage.error ? null : usage.data);
+    loadDevices();
   };
   const [dbUsage, setDbUsage] = useState(null);
+
+  // 授權副管理員可以使用的電腦（supabase/019_sub_admin_devices.sql）
+  const [devices, setDevices] = useState(undefined); // undefined = 讀取中、null = 還沒執行 019
+  const [deviceLabel, setDeviceLabel] = useState('櫃台電腦');
+  const [deviceNotice, setDeviceNotice] = useState('');
+  const loadDevices = async () => {
+    const { data, error } = await db.from('admin_devices').select('token, label, created_at').order('created_at');
+    setDevices(error ? null : data);
+  };
+  const approveThisDevice = async () => {
+    if (!DEVICE_TOKEN) { setDeviceNotice('這個瀏覽器不能保存裝置代碼（可能是無痕模式），請用一般視窗打開後台再授權。'); return; }
+    const label = deviceLabel.trim().slice(0, 30) || '公用電腦';
+    const { error } = await db.from('admin_devices').upsert({ token: DEVICE_TOKEN, label });
+    if (error) { setDeviceNotice(/admin_devices/.test(error.message || '') ? '資料庫還沒有這個功能，請先在 Supabase 執行 019_sub_admin_devices.sql' : errorText(error)); return; }
+    setDeviceNotice(`已授權這台電腦（${label}）。副管理員現在可以在這台電腦登入。`);
+    loadDevices();
+  };
+  const revokeDevice = async (d) => {
+    if (!window.confirm(`確定要取消授權「${d.label || '未命名'}」嗎？\n副管理員在那台電腦會被登出，之後不能再登入。`)) return;
+    const { error } = await db.from('admin_devices').delete().eq('token', d.token);
+    if (error) { setDeviceNotice(errorText(error)); return; }
+    setDeviceNotice(`已取消授權「${d.label || '未命名'}」`);
+    loadDevices();
+  };
 
   const saveShop = async (e) => {
     e.preventDefault();
@@ -3058,6 +3117,46 @@ function App() {
                   </div>
                 );
               })()}
+
+
+              <div className="p-4 rounded-xl border bg-blue-900/40 border-blue-700/50 space-y-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h4 className="text-white font-bold flex items-center"><i className="fas fa-desktop text-yellow-500 mr-2"></i> 副管理員可以使用的電腦</h4>
+                  {devices && <p className={`text-sm font-bold ${devices.some(d => d.token === DEVICE_TOKEN) ? 'text-green-400' : 'text-blue-300'}`}>這台裝置：{devices.some(d => d.token === DEVICE_TOKEN) ? '已授權' : '未授權'}</p>}
+                </div>
+                <p className="text-xs text-blue-300">副管理員只能在這裡列出的電腦登入後台；在其他電腦或手機登入會被擋下，也看不到任何預約資料。主管理員不受限制。</p>
+                {devices === undefined ? (
+                  <p className="text-sm text-blue-400">讀取中…</p>
+                ) : devices === null ? (
+                  <p className="text-sm text-yellow-300 bg-yellow-500/10 border border-yellow-500/30 rounded-lg p-3">資料庫還沒有這個功能，請先在 Supabase 執行 019_sub_admin_devices.sql。</p>
+                ) : (
+                  <>
+                    {devices.length === 0
+                      ? <p className="text-sm text-red-300">還沒有授權任何電腦，副管理員目前無法登入。</p>
+                      : (
+                        <ul className="divide-y divide-blue-800/60 border border-blue-800 rounded-lg">
+                          {devices.map(d => (
+                            <li key={d.token} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                              <span className="text-white text-sm font-medium">{d.label || '未命名'}{d.token === DEVICE_TOKEN && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-green-900 text-green-300 border border-green-700">這台</span>}<span className="ml-2 text-xs text-blue-400">{d.created_at.slice(0, 10)} 授權</span></span>
+                              <button type="button" onClick={() => revokeDevice(d)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-red-700 bg-red-900 text-red-200 hover:bg-red-600 hover:text-white transition-colors">取消授權</button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    {!devices.some(d => d.token === DEVICE_TOKEN) && (
+                      <div className="flex flex-wrap items-end gap-2">
+                        <div className="grow max-w-xs">
+                          <label htmlFor="device-label" className="block text-xs text-blue-300 mb-1">這台電腦的名稱</label>
+                          <input id="device-label" type="text" maxLength={30} value={deviceLabel} onChange={e => setDeviceLabel(e.target.value)} className="w-full bg-blue-950 border border-blue-600 rounded-lg p-2.5 text-white focus:outline-none focus:border-yellow-400" />
+                        </div>
+                        <button type="button" onClick={approveThisDevice} className="px-4 py-2.5 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400">授權這台電腦</button>
+                      </div>
+                    )}
+                    <p className="text-xs text-blue-400">要授權店裡的公用電腦：在那台電腦用主管理員登入（不要勾「保持登入」），到這裡按「授權這台電腦」，再按「退出」。清除瀏覽器資料或換瀏覽器後要重新授權。</p>
+                  </>
+                )}
+                {deviceNotice && <p className="text-sm text-yellow-300" role="status">{deviceNotice}</p>}
+              </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <form onSubmit={handlePasswordUpdate} className="bg-blue-900/40 p-5 rounded-xl border border-blue-700/50 space-y-4">
