@@ -1184,7 +1184,18 @@ function App() {
       else sessionStorage.removeItem('champion_main_session');
     } catch (e) {}
   };
+  // 主管理員在自己的電腦或手機勾「保持登入」：這台裝置關掉瀏覽器也不會登出，並記住 Email
+  const isTrustedDevice = () => {
+    try { return localStorage.getItem('champion_main_trusted') === '1'; } catch (e) { return false; }
+  };
+  const setTrustedDevice = (on) => {
+    try {
+      if (on) localStorage.setItem('champion_main_trusted', '1');
+      else localStorage.removeItem('champion_main_trusted');
+    } catch (e) {}
+  };
   const hasMainSession = () => {
+    if (isTrustedDevice()) return true;
     try { return sessionStorage.getItem('champion_main_session') === '1'; } catch (e) { return false; }
   };
 
@@ -1221,6 +1232,7 @@ function App() {
   const [adminEmail, setAdminEmail] = useState(loadAdminEmail);
   const [rememberedEmail, setRememberedEmail] = useState(loadAdminEmail);
   const [adminPassword, setAdminPassword] = useState('');
+  const [keepLoggedIn, setKeepLoggedIn] = useState(isTrustedDevice);
   const [loginError, setLoginError] = useState('');
   const [resetMode, setResetMode] = useState(false);
   const [authNotice, setAuthNotice] = useState(RESET_LINK_EXPIRED ? '重設密碼的連結已失效或已使用過，請重新寄送。' : '');
@@ -1682,8 +1694,15 @@ function App() {
     }
     setAdminPassword('');
     setAuthNotice('');
-    if (adminRef.current?.role === 'main') {
-      // 主管理員：不記住 Email，關掉分頁就登出
+    if (adminRef.current?.role === 'main' && keepLoggedIn) {
+      // 主管理員在自己的裝置：保持登入並記住 Email
+      setTrustedDevice(true);
+      markMainSession(true);
+      saveAdminEmail(adminEmail.trim() || rememberedEmail);
+      setRememberedEmail(adminEmail.trim() || rememberedEmail);
+    } else if (adminRef.current?.role === 'main') {
+      // 主管理員在共用電腦：不記住 Email，關掉分頁就登出
+      setTrustedDevice(false);
       markMainSession(true);
       saveAdminEmail('');
       setRememberedEmail('');
@@ -1750,6 +1769,9 @@ function App() {
 
   const handleAdminLogout = async () => {
     markMainSession(false);
+    // 按「退出」：這台裝置不再保持主管理員登入（Email 仍記住，下次只要輸入密碼）
+    setTrustedDevice(false);
+    setKeepLoggedIn(false);
     await db.auth.signOut({ scope: 'local' });
     adminRef.current = null;
     setCurrentAdmin(null);
@@ -2375,6 +2397,12 @@ function App() {
                 <input id="admin-email" type="email" autoComplete="off" required placeholder="管理員 Email" value={adminEmail} onChange={e => { setAdminEmail(e.target.value); setLoginError(''); }} className={inputCls} />
               )}
               <input id="admin-password" type="password" autoComplete="off" required autoFocus={!!rememberedEmail} placeholder="密碼" value={adminPassword} onChange={e => { setAdminPassword(e.target.value); setLoginError(''); }} className={inputCls} />
+              <label className="flex items-start gap-2.5 bg-blue-900/40 border border-blue-800 rounded-xl px-3 py-2.5 cursor-pointer">
+                <input type="checkbox" checked={keepLoggedIn} onChange={e => setKeepLoggedIn(e.target.checked)} className="mt-0.5 w-5 h-5 accent-yellow-500 shrink-0" />
+                <span className="text-sm text-blue-100 leading-snug">這是我自己的電腦或手機，<b>保持登入</b>
+                  <span className="block text-xs text-blue-400 mt-0.5">主管理員勾了之後，這台裝置關掉也不用重新登入。櫃台等共用電腦請不要勾。</span>
+                </span>
+              </label>
               {loginError && <p className="text-red-400 text-sm text-center font-medium">{loginError}</p>}
               {authNotice && <p className="text-yellow-300 text-sm text-center font-medium">{authNotice}</p>}
               <button type="submit" disabled={authBusy} className="w-full py-4 bg-red-500 text-white font-bold rounded-xl hover:bg-red-400 transition-colors shadow-lg shadow-red-500/20 disabled:opacity-50">{authBusy ? '登入中…' : '登入後台'}</button>
