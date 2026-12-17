@@ -65,7 +65,7 @@ create function public.open_play_times(d date) returns text[]
 language sql immutable
 as $$
   select case when extract(isodow from d) between 1 and 5
-    then array['12:00', '13:00', '14:00', '15:00', '16:00']  -- 平日 12:00-17:00
+    then array['13:00', '14:00', '15:00', '16:00']  -- 平日 13:00-17:00
     else array['18:00', '19:00', '20:00', '21:00']           -- 假日 18:00-22:00
   end
 $$;
@@ -133,7 +133,7 @@ begin
   if coalesce(p_phone, '') !~ '^09[0-9]{8}$' then raise exception 'INVALID_PHONE'; end if;
   if coalesce(p_code, '') !~ '^[0-9]{5}$' then raise exception 'INVALID_CODE'; end if;
   -- 臨打只開放今天起 7 天內
-  if p_date is null or p_date < today or p_date > today + 7 then raise exception 'INVALID_DATE'; end if;
+  if p_date is null or p_date < today or p_date > today + 14 then raise exception 'INVALID_DATE'; end if;
 
   perform public.check_slots(p_date, p_times, p_courts);
   foreach t in array p_times loop

@@ -43,10 +43,13 @@ const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
 });
 
 // 資料庫回傳的錯誤代碼（見 supabase/schema.sql）對應的提示文字
+// 臨打開放預約的天數：今天起到幾天後（要與 supabase/020_booking_window_open_play.sql 一致）
+const BOOKING_DAYS = 14;
+
 const ERROR_MESSAGES = {
   SLOT_TAKEN: '你選的時段或場地剛剛被別人訂走了，請重新選擇。',
   OPEN_PLAY: '你選的場地在該時段保留給暢打，請改選其他場地。',
-  INVALID_DATE: '只能預約今天起 7 天內的日期。',
+  INVALID_DATE: `只能預約今天起 ${BOOKING_DAYS} 天內的日期。`,
   INVALID_SLOT: '選擇的時段或場地無法預約，請重新選擇。',
   INVALID_NAME: '請填寫姓名（30 字以內）。',
   INVALID_PHONE: '請輸入 09 開頭的 10 碼手機號碼。',
@@ -1481,7 +1484,7 @@ function App() {
     });
 
     // 有人預約、管理員修改時即時更新；另外定時與切回頁面時再同步一次
-    // 後台每次同步會讀全部預約，所以改成 5 分鐘一次以節省 Supabase 流量（有變動時仍即時更新）；客人網頁只讀 7 天內的場地，維持 1 分鐘
+    // 後台每次同步會讀全部預約，所以改成 5 分鐘一次以節省 Supabase 流量（有變動時仍即時更新）；客人網頁只讀兩週內的場地，維持 1 分鐘
     let timer = null;
     const refreshSoon = () => {
       clearTimeout(timer);
@@ -1515,7 +1518,7 @@ function App() {
   const [bulkData, setBulkData] = useState(emptyAdminBooking);
   const [bulkConflicts, setBulkConflicts] = useState([]);
   const maxDateObj = new Date(today);
-  maxDateObj.setDate(maxDateObj.getDate() + 7);
+  maxDateObj.setDate(maxDateObj.getDate() + BOOKING_DAYS);
   const maxDateString = getLocalDateString(maxDateObj);
 
   const [calendarDate, setCalendarDate] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
@@ -1545,7 +1548,7 @@ function App() {
 
   const getOpenPlayTimes = (dateString) => {
     const day = new Date(dateString).getDay();
-    if (day >= 1 && day <= 5) return ["12:00", "13:00", "14:00", "15:00", "16:00"]; // 平日 12-17
+    if (day >= 1 && day <= 5) return ["13:00", "14:00", "15:00", "16:00"]; // 平日 13-17（與 supabase/020 一致）
     return ["18:00", "19:00", "20:00", "21:00"]; // 假日 18-22
   };
 
@@ -2239,9 +2242,9 @@ function App() {
   }
 
   if (view === 'schedule') {
-    // 與臨打預約相同範圍：今天起到 7 天後
+    // 與臨打預約相同範圍：今天起到 BOOKING_DAYS 天後
     const days = [];
-    for (let i = 0; i <= 7; i++) {
+    for (let i = 0; i <= BOOKING_DAYS; i++) {
       const d = new Date(today);
       d.setDate(d.getDate() + i);
       days.push(getLocalDateString(d));
@@ -2274,8 +2277,8 @@ function App() {
 
         <main className="max-w-3xl mx-auto p-4 sm:p-6 pb-24">
           <div className="text-center mb-6 mt-4">
-            <h2 className="text-3xl font-extrabold text-white mb-2 tracking-wide">一週場地狀況</h2>
-            <p className="text-blue-300 text-sm">今天起 7 天內的空位，點「空位」即可直接預約。</p>
+            <h2 className="text-3xl font-extrabold text-white mb-2 tracking-wide">兩週場地狀況</h2>
+            <p className="text-blue-300 text-sm">今天起 {BOOKING_DAYS} 天內的空位，點「空位」即可直接預約。</p>
           </div>
 
           <div className="flex gap-2 overflow-x-auto custom-scrollbar pb-2 mb-4" role="tablist" aria-label="選擇日期">
@@ -3337,7 +3340,7 @@ function App() {
                     </button>
                   ))}
                 </div>
-                {bulkData.mode === 'single' && <p className="text-xs text-blue-300 -mt-2">例如電話預約：不限 7 天內、不需匯款後五碼，建立後直接是「已確認」，在列表中顯示為臨打。</p>}
+                {bulkData.mode === 'single' && <p className="text-xs text-blue-300 -mt-2">例如電話預約：不限 {BOOKING_DAYS} 天內、不需匯款後五碼，建立後直接是「已確認」，在列表中顯示為臨打。</p>}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
@@ -3486,13 +3489,13 @@ function App() {
               </div>
               <div className="bg-blue-900/30 rounded-lg p-3 border-l-4 border-yellow-500">
                 <p className="text-sm text-blue-200 leading-relaxed">
-                  <span className="text-yellow-400 font-bold">• 臨打預約僅開放未來一週內</span><br/>
+                  <span className="text-yellow-400 font-bold">• 臨打預約開放今天起兩週內</span><br/>
                   • 周一到周五：9:00～22:00<br/>
                   • 週六、周日：7:00～22:00
                 </p>
               </div>
               <button type="button" onClick={() => setView('schedule')} className="w-full flex items-center justify-center gap-2 py-3 rounded-xl border border-blue-600 text-blue-100 font-bold hover:bg-blue-800 transition-colors">
-                <i className="fas fa-calendar-alt text-[16px]"></i> 先看一週場地狀況
+                <i className="fas fa-calendar-alt text-[16px]"></i> 先看兩週場地狀況
               </button>
 
               {/* 首頁：暢打資訊與地址 */}
@@ -3500,7 +3503,7 @@ function App() {
                 <div>
                   <h4 className="font-bold text-white flex items-center mb-1.5"><BadmintonIcon className="text-[16px] text-yellow-500 mr-2" /> 暢打資訊</h4>
                   <ul className="space-y-1 leading-relaxed">
-                    <li>• 平日（週一～週五）：<b className="text-white">12:00～17:00</b></li>
+                    <li>• 平日（週一～週五）：<b className="text-white">13:00～17:00</b></li>
                     <li>• 假日（週六、週日）：<b className="text-white">18:00～22:00</b></li>
                     <li>• 費用：學生 <b className="text-white">NT$130</b>、成人 <b className="text-white">NT$160</b></li>
                     <li>• <b className="text-white">暢打報名請至社群預約</b>（不開放本網站線上預約）</li>
