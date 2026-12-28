@@ -47,6 +47,7 @@ const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
 const BOOKING_DAYS = 14;
 
 const ERROR_MESSAGES = {
+  COACH_DEPOSIT_MAIN_ONLY: '一般教練的訂金只有主管理員可以確認。',
   SLOT_TAKEN: '你選的時段或場地剛剛被別人訂走了，請重新選擇。',
   OPEN_PLAY: '你選的場地在該時段保留給暢打，請改選其他場地。',
   INVALID_DATE: `只能預約今天起 ${BOOKING_DAYS} 天內的日期。`,
@@ -1939,6 +1940,8 @@ function App() {
   // 教練授課：這筆預約本身被標成教練，或同名的週期／後台預約被標成教練，就算教練（只用來顯示與分類，訂金規則仍看 coachTypeOf）
   const lessonTypeOf = (key, name) => customerCategories[key] || customerCategories[`bulk:${name.trim()}`] || customerCategories[`name:${name.trim()}`];
   const bookingLessonType = (b) => lessonTypeOf(customerKeyOf(b), b.name);
+  // 一般教練的訂金有沒有付：只有主管理員看得到、能確認
+  const depositHidden = (b) => currentAdmin?.role !== 'main' && coachTypeOf(b) === 'coach';
   const COACH_DEPOSIT_DAYS = 3;
   const addDays = (dateStr, n) => { const [y, m, d] = dateStr.split('-').map(Number); return getLocalDateString(new Date(y, m - 1, d + n)); };
   // 一般教練的週期訂場：還沒付訂金、還沒打完的場次
@@ -1951,6 +1954,7 @@ function App() {
   const shortDate = (dateStr) => { const [, m, d] = dateStr.split('-').map(Number); return `${m}/${d}`; };
   // 未付款的週期預約在畫面上的文字與顏色
   const unpaidLabel = (b) => {
+    if (depositHidden(b)) return { text: '一般教練', cls: 'text-blue-300' };
     if (coachTypeOf(b) === 'resident') return { text: '駐館教練', cls: 'text-blue-300' };
     if (coachTypeOf(b) === 'coach') {
       if (b.date < todayString) return { text: '打完未付訂金', cls: 'text-red-300' };
@@ -2054,6 +2058,7 @@ function App() {
   const toggleConfirmStatus = (id) => {
     const targetBooking = bookings.find(b => b.id === id);
     if (!targetBooking) return;
+    if (depositHidden(targetBooking)) { alert('一般教練的訂金只有主管理員可以確認。'); return; }
     updateBooking(id, { isConfirmed: !targetBooking.isConfirmed }, { is_confirmed: !targetBooking.isConfirmed });
   };
 
@@ -2502,6 +2507,7 @@ function App() {
       if (b.isConfirmed) return false;
       if (!b.isBulk) return true;
       if (coachTypeOf(b) === 'resident') return false;
+      if (depositHidden(b)) return false;
       if (coachTypeOf(b) === 'coach') return depositState(b) !== 'waiting';
       return b.date <= todayString;
     };
@@ -2518,7 +2524,7 @@ function App() {
 
     const pendingCount = upcomingBookings.filter(needsAttention).length;
     // 一般教練週期訂場：今天到期或已經逾期還沒付訂金的場次
-    const coachDepositAlerts = upcomingBookings.filter(b => needsCoachDeposit(b) && depositState(b) !== 'waiting')
+    const coachDepositAlerts = upcomingBookings.filter(b => !depositHidden(b) && needsCoachDeposit(b) && depositState(b) !== 'waiting')
       .sort((a, b) => startKey(a).localeCompare(startKey(b)));
 
     // 依日期分段（已經依日期、時段排好）
@@ -2759,8 +2765,11 @@ function App() {
                           </td>
                         </tr>
                         {openDates[group.date] && group.items.map(b => (
-                        <tr key={b.id} className={`transition-colors ${b.isConfirmed ? 'bg-green-900/10 hover:bg-green-900/20' : 'hover:bg-blue-900/40'}`}>
+                        <tr key={b.id} className={`transition-colors ${b.isConfirmed && !depositHidden(b) ? 'bg-green-900/10 hover:bg-green-900/20' : 'hover:bg-blue-900/40'}`}>
                           <td className="p-4">
+                            {depositHidden(b) ? (
+                              <span className="flex items-center text-xs font-bold text-blue-300" title="一般教練的訂金由主管理員確認"><i className="fas fa-user-tie mr-2 text-[16px]"></i>一般教練</span>
+                            ) : (
                             <label className="flex items-center cursor-pointer group">
                               <input type="checkbox" checked={b.isConfirmed} onChange={() => toggleConfirmStatus(b.id)} className="hidden" />
                               <div className={`w-6 h-6 rounded flex items-center justify-center border-2 transition-all mr-2 ${b.isConfirmed ? 'bg-green-500 border-green-500' : 'bg-blue-900 border-blue-600 group-hover:border-yellow-400'}`}>
@@ -2768,6 +2777,7 @@ function App() {
                               </div>
                               <span className={`text-xs font-bold ${b.isConfirmed ? 'text-green-400' : isUnpaidBulk(b) ? unpaidLabel(b).cls : 'text-yellow-400 animate-pulse'}`}>{b.isConfirmed ? (b.isBulk ? (coachTypeOf(b) === 'coach' ? '已付訂金' : '已付款') : '已完成') : isUnpaidBulk(b) ? unpaidLabel(b).text : '待確認'}</span>
                             </label>
+                            )}
                           </td>
                           <td className="p-4">
                             {(() => {
