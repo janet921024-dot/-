@@ -2279,7 +2279,7 @@ function App() {
         </h1>
         {themeButton('sm:hidden')}
       </div>
-      <nav className="grid grid-cols-3 sm:flex sm:items-center gap-2">
+      <nav className="grid grid-cols-2 sm:flex sm:items-center gap-2">
         <button onClick={() => setView('schedule')} className={`flex items-center justify-center gap-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 rounded-full border transition-colors whitespace-nowrap ${active === 'schedule' ? 'bg-yellow-500 border-yellow-400 text-ink font-bold' : 'border-blue-600 bg-blue-800 text-white hover:bg-blue-700'}`}>
           <i className="fas fa-calendar-alt text-[14px]"></i> 場地狀況
         </button>
@@ -2288,6 +2288,9 @@ function App() {
         </button>
         <button onClick={() => setView('lookup')} className={`flex items-center justify-center gap-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 rounded-full border transition-colors whitespace-nowrap ${active === 'lookup' ? 'bg-yellow-500 border-yellow-400 text-ink font-bold' : 'border-blue-600 bg-blue-800 text-white hover:bg-blue-700'}`}>
           <i className="fas fa-search text-[14px]"></i> 查詢預約
+        </button>
+        <button onClick={() => setShowTerms(true)} className="flex items-center justify-center gap-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 rounded-full border transition-colors whitespace-nowrap border-blue-600 bg-blue-800 text-white hover:bg-blue-700">
+          <i className="fas fa-file-contract text-[14px]"></i> 使用條款
         </button>
         {themeButton('hidden sm:flex')}
       </nav>
