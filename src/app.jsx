@@ -48,6 +48,7 @@ const BOOKING_DAYS = 14;
 
 const ERROR_MESSAGES = {
   COACH_DEPOSIT_MAIN_ONLY: '一般教練的訂金只有主管理員可以確認。',
+  NO_SHOW_MAIN_ONLY: '爽約標記只有主管理員可以取消。',
   SLOT_TAKEN: '你選的時段或場地剛剛被別人訂走了，請重新選擇。',
   OPEN_PLAY: '你選的場地在該時段保留給暢打，請改選其他場地。',
   INVALID_DATE: `只能預約今天起 ${BOOKING_DAYS} 天內的日期。`,
@@ -1942,6 +1943,8 @@ function App() {
   const bookingLessonType = (b) => lessonTypeOf(customerKeyOf(b), b.name);
   // 一般教練的訂金有沒有付：只有主管理員看得到、能確認
   const depositHidden = (b) => currentAdmin?.role !== 'main' && coachTypeOf(b) === 'coach';
+  // 駐館教練不用確認、不用付款：不顯示打勾，也不算待確認
+  const isResidentBooking = (b) => bookingLessonType(b) === 'resident';
   const COACH_DEPOSIT_DAYS = 3;
   const addDays = (dateStr, n) => { const [y, m, d] = dateStr.split('-').map(Number); return getLocalDateString(new Date(y, m - 1, d + n)); };
   // 一般教練的週期訂場：還沒付訂金、還沒打完的場次
@@ -2059,6 +2062,7 @@ function App() {
     const targetBooking = bookings.find(b => b.id === id);
     if (!targetBooking) return;
     if (depositHidden(targetBooking)) { alert('一般教練的訂金只有主管理員可以確認。'); return; }
+    if (isResidentBooking(targetBooking)) return;
     updateBooking(id, { isConfirmed: !targetBooking.isConfirmed }, { is_confirmed: !targetBooking.isConfirmed });
   };
 
@@ -2086,6 +2090,8 @@ function App() {
   const toggleNoShow = (id) => {
     const targetBooking = bookings.find(b => b.id === id);
     if (!targetBooking) return;
+    if (targetBooking.noShow && currentAdmin?.role !== 'main') { alert('爽約標記只有主管理員可以取消。'); return; }
+    if (!targetBooking.noShow && currentAdmin?.role !== 'main' && !confirm(`確定要把「${targetBooking.name}」標記為爽約嗎？\n\n標記後副管理員無法取消，標錯要請主管理員取消。`)) return;
     updateBooking(id, { noShow: !targetBooking.noShow }, { no_show: !targetBooking.noShow });
   };
 
@@ -2505,6 +2511,7 @@ function App() {
     // 待確認：客人的訂金還沒確認；週期未付款只有到了當天才算（以後的場次還不用付）
     const needsAttention = (b) => {
       if (b.isConfirmed) return false;
+      if (isResidentBooking(b)) return false;
       if (!b.isBulk) return true;
       if (coachTypeOf(b) === 'resident') return false;
       if (depositHidden(b)) return false;
@@ -2767,7 +2774,9 @@ function App() {
                         {openDates[group.date] && group.items.map(b => (
                         <tr key={b.id} className={`transition-colors ${b.isConfirmed && !depositHidden(b) ? 'bg-green-900/10 hover:bg-green-900/20' : 'hover:bg-blue-900/40'}`}>
                           <td className="p-4">
-                            {depositHidden(b) ? (
+                            {isResidentBooking(b) ? (
+                              <span className="flex items-center text-xs font-bold text-emerald-300" title="駐館教練不用確認"><i className="fas fa-user-tie mr-2 text-[16px]"></i>駐館教練</span>
+                            ) : depositHidden(b) ? (
                               <span className="flex items-center text-xs font-bold text-blue-300" title="一般教練的訂金由主管理員確認"><i className="fas fa-user-tie mr-2 text-[16px]"></i>一般教練</span>
                             ) : (
                             <label className="flex items-center cursor-pointer group">
@@ -2796,6 +2805,9 @@ function App() {
                           <td className="p-4 text-blue-200">第 <span className="text-white font-bold">{Array.isArray(b.court) ? b.court.join(', ') : b.court}</span> 場地</td>
                           <td className="p-4 font-medium">
                             {b.name}
+                            {b.date === todayString && (b.noShow
+                              ? <button onClick={() => toggleNoShow(b.id)} disabled={currentAdmin?.role !== 'main'} title={currentAdmin?.role === 'main' ? '點此取消爽約' : '只有主管理員可以取消'} className={`ml-2 px-2 py-0.5 rounded text-[11px] font-bold bg-red-500 text-white border border-red-400 whitespace-nowrap ${currentAdmin?.role === 'main' ? 'hover:bg-red-400' : 'cursor-default'}`}>已標記爽約{currentAdmin?.role === 'main' && '（點此取消）'}</button>
+                              : <button onClick={() => toggleNoShow(b.id)} className="ml-2 px-2 py-0.5 rounded text-[11px] font-bold bg-blue-900 border border-blue-600 text-blue-200 hover:border-red-400 hover:text-red-300 whitespace-nowrap">標記爽約</button>)}
                             {noShowsByPhone[b.userPhone] > 0 && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-900 text-red-300 border border-red-700 whitespace-nowrap" title="此電話的爽約紀錄">爽約 {noShowsByPhone[b.userPhone]} 次</span>}
                           </td>
                           <td className="p-4 font-mono text-blue-300">{b.userPhone || '無'}</td>
@@ -2948,7 +2960,7 @@ function App() {
                                         <span className="font-medium text-white">{b.date}</span>
                                         <span className="text-blue-300">第 {b.court.join(', ')} 場地</span>
                                         {b.times.map(t => <span key={t} className="bg-blue-800 border border-blue-700 text-yellow-300 px-2 py-0.5 rounded text-xs whitespace-nowrap">{displayTime(t)}</span>)}
-                                        {isUnpaidBulk(b)
+                                        {isResidentBooking(b) ? null : isUnpaidBulk(b)
                                           ? <span className={`px-1.5 py-0.5 rounded text-xs font-bold border bg-blue-900 border-blue-700 ${unpaidLabel(b).cls}`}>{unpaidLabel(b).text}</span>
                                           : isExpiredUnconfirmed(b)
                                           ? <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-red-900 text-red-300 border border-red-700">過期未確認</span>
@@ -2956,7 +2968,7 @@ function App() {
                                         {b.transferCode && <span className="text-xs font-mono text-blue-400">後五碼 {b.transferCode}</span>}
                                       </div>
                                       <div className="flex flex-wrap items-center gap-2">
-                                        {b.isBulk && (
+                                        {b.isBulk && !isResidentBooking(b) && (
                                           <button onClick={() => toggleConfirmStatus(b.id)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${b.isConfirmed ? 'bg-blue-900 border-blue-600 text-blue-200 hover:border-yellow-400' : 'bg-green-700 border-green-500 text-white hover:bg-green-600'}`}>
                                             {coachTypeOf(b) === 'coach' ? (b.isConfirmed ? '改回未付訂金' : '標記已付訂金') : b.isConfirmed ? '改回未付款' : '標記已付款'}
                                           </button>
@@ -2982,11 +2994,11 @@ function App() {
                                           <span className="font-medium text-white">{b.date}（{weekdayOf(b.date)}）</span>
                                           <span className="text-blue-300">第 {b.court.join(', ')} 場地</span>
                                           {b.times.map(t => <span key={t} className="bg-blue-800 border border-blue-700 text-yellow-300 px-2 py-0.5 rounded text-xs whitespace-nowrap">{displayTime(t)}</span>)}
-                                          {isUnpaidBulk(b)
+                                          {isResidentBooking(b) ? null : isUnpaidBulk(b)
                                             ? <span className={`px-1.5 py-0.5 rounded text-xs font-bold border bg-blue-900 border-blue-700 ${unpaidLabel(b).cls}`}>{unpaidLabel(b).text}</span>
                                             : <span className={`text-xs font-bold ${b.isConfirmed ? 'text-green-400' : 'text-yellow-400'}`}>{b.isConfirmed ? (b.isBulk ? (coachTypeOf(b) === 'coach' ? '已付訂金' : '已付款') : '已確認') : '待確認'}</span>}
                                         </div>
-                                        {b.isBulk && (
+                                        {b.isBulk && !isResidentBooking(b) && (
                                           <button onClick={() => toggleConfirmStatus(b.id)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${b.isConfirmed ? 'bg-blue-900 border-blue-600 text-blue-200 hover:border-yellow-400' : 'bg-green-700 border-green-500 text-white hover:bg-green-600'}`}>
                                             {coachTypeOf(b) === 'coach' ? (b.isConfirmed ? '改回未付訂金' : '標記已付訂金') : b.isConfirmed ? '改回未付款' : '標記已付款'}
                                           </button>
