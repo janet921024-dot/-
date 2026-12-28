@@ -1934,6 +1934,11 @@ function App() {
   const isUnpaidBulk = (b) => b.isBulk && !b.isConfirmed;
   // 教練分類：'coach' 一般教練（週期訂場每次要在使用日前 3 天付訂金）、'resident' 駐館教練（不用訂金）
   const coachTypeOf = (b) => (b.isBulk ? customerCategories[`bulk:${b.name.trim()}`] : undefined);
+  // 這筆預約在客人名單裡的位置（與客人名單、財務報表相同的分法）
+  const customerKeyOf = (b) => (b.isBulk ? `bulk:${b.name.trim()}` : isValidPhone(b.userPhone || '') ? b.userPhone : `name:${b.name.trim()}`);
+  // 教練授課：這筆預約本身被標成教練，或同名的週期／後台預約被標成教練，就算教練（只用來顯示與分類，訂金規則仍看 coachTypeOf）
+  const lessonTypeOf = (key, name) => customerCategories[key] || customerCategories[`bulk:${name.trim()}`] || customerCategories[`name:${name.trim()}`];
+  const bookingLessonType = (b) => lessonTypeOf(customerKeyOf(b), b.name);
   const COACH_DEPOSIT_DAYS = 3;
   const addDays = (dateStr, n) => { const [y, m, d] = dateStr.split('-').map(Number); return getLocalDateString(new Date(y, m - 1, d + n)); };
   // 一般教練的週期訂場：還沒付訂金、還沒打完的場次
@@ -2135,6 +2140,12 @@ function App() {
     }
     // 教練週期訂場：順便把這個週期名稱標成一般教練或駐館教練
     if (!single && bulkData.payer !== 'paid') await setCoachType(`bulk:${bulkData.name.trim()}`, bulkData.payer, { quiet: true });
+    // 教練單次授課：把這位教練（有手機用手機，沒有用名字）標成教練，列表就不會顯示成臨打
+    if (single && bulkData.payer !== 'paid' && currentAdmin?.role === 'main') {
+      const phone = bulkData.phone.trim();
+      const key = isValidPhone(phone) ? phone : `name:${bulkData.name.trim()}`;
+      if (lessonTypeOf(key, bulkData.name) !== bulkData.payer) await setCoachType(key, bulkData.payer, { quiet: true });
+    }
     alert(single ? `已建立 ${generatedDates[0]} 的預約！` : `成功建立 ${bulkData.weeks} 筆預約！${bulkData.payer === 'coach' ? '\n每一次都要在使用日前 3 天付訂金；付了再到預約列表打勾，沒付的會在後台上方提醒。' : ''}`);
     setShowBulkModal(false);
     setBulkData(emptyAdminBooking());
@@ -2498,9 +2509,11 @@ function App() {
     if (listFilter === 'pending') {
       sortedBookings = sortedBookings.filter(needsAttention);
     } else if (listFilter === 'regular') {
-      sortedBookings = sortedBookings.filter(b => !b.isBulk);
+      sortedBookings = sortedBookings.filter(b => !b.isBulk && !bookingLessonType(b));
     } else if (listFilter === 'bulk') {
-      sortedBookings = sortedBookings.filter(b => b.isBulk);
+      sortedBookings = sortedBookings.filter(b => b.isBulk && !bookingLessonType(b));
+    } else if (listFilter === 'coach') {
+      sortedBookings = sortedBookings.filter(b => bookingLessonType(b));
     }
 
     const pendingCount = upcomingBookings.filter(needsAttention).length;
@@ -2542,7 +2555,31 @@ function App() {
     });
     const noShowsByPhone = Object.fromEntries(customers.filter(c => c.kind === 'phone').map(c => [c.phone, c.noShows]));
     // 分頁：被標記為教練的放「教練」，其餘週期預約放「週期」，其他放「臨打」
-    const tabOf = (c) => customerCategories[c.key] ? 'coach' : c.kind === 'bulk' ? 'bulk' : 'walkin';
+    const tabOf = (c) => lessonTypeOf(c.key, c.name) ? 'coach' : c.kind === 'bulk' ? 'bulk' : 'walkin';
+    // 客人名單的「預約時段」：週期（含教練週期）列出固定的「每週幾 幾點～幾點」，單次列出下一次（沒有就上一次）
+    // 連續的時段合併成一段，例如 19:00、20:00 → 19:00～21:00；不連續的用「、」分開
+    const timeRange = (times) => {
+      const hs = [...new Set(times.map(t => parseInt(t, 10)))].sort((a, b) => a - b);
+      const parts = [];
+      hs.forEach(h => { const last = parts[parts.length - 1]; if (last && last[1] === h) last[1] = h + 1; else parts.push([h, h + 1]); });
+      return parts.map(([a, z]) => `${pad2(a)}:00～${pad2(z)}:00`).join('、');
+    };
+    const weekdayOf = (dateStr) => { const [y, m, d] = dateStr.split('-').map(Number); return WEEKDAYS[new Date(y, m - 1, d).getDay()]; };
+    const slotSummary = (c) => {
+      const upcoming = c.bookings.filter(b => b.date >= todayString).sort((a, b) => a.date.localeCompare(b.date));
+      if (c.kind === 'bulk') {
+        const pool = upcoming.length ? upcoming : c.bookings;
+        const seen = new Map();
+        pool.forEach(b => {
+          const text = `每週${weekdayOf(b.date)} ${timeRange(b.times)}・第 ${b.court.join(', ')} 場`;
+          seen.set(text, (seen.get(text) || 0) + 1);
+        });
+        const lines = [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([text]) => text);
+        return { lines: lines.slice(0, 3), more: lines.length - 3, next: upcoming[0] };
+      }
+      const b = upcoming[0] || c.bookings[0];
+      return { lines: [`${upcoming[0] ? '下次' : '上次'} ${shortDate(b.date)}（${weekdayOf(b.date)}）${timeRange(b.times)}・第 ${b.court.join(', ')} 場`], more: 0 };
+    };
     const tabCounts = customers.reduce((n, c) => ({ ...n, [tabOf(c)]: (n[tabOf(c)] || 0) + 1 }), {});
     const term = customerSearch.trim().toLowerCase();
     const filteredCustomers = customers
@@ -2675,6 +2712,7 @@ function App() {
                 </button>
                 <button onClick={() => setListFilter('regular')} className={`px-4 py-1.5 rounded-full text-sm font-bold whitespace-nowrap transition-colors ${listFilter === 'regular' ? 'bg-yellow-500 text-ink' : 'bg-blue-900 border border-blue-700 text-blue-300 hover:text-white'}`}>臨打預約</button>
                 <button onClick={() => setListFilter('bulk')} className={`px-4 py-1.5 rounded-full text-sm font-bold whitespace-nowrap transition-colors ${listFilter === 'bulk' ? 'bg-yellow-500 text-ink' : 'bg-blue-900 border border-blue-700 text-blue-300 hover:text-white'}`}>週期預約</button>
+                <button onClick={() => setListFilter('coach')} className={`px-4 py-1.5 rounded-full text-sm font-bold whitespace-nowrap transition-colors ${listFilter === 'coach' ? 'bg-yellow-500 text-ink' : 'bg-blue-900 border border-blue-700 text-blue-300 hover:text-white'}`}>教練授課</button>
               </div>
                 <p className="text-xs text-blue-300">在日期上<b className="text-yellow-400">點兩下</b>查看當天預約{currentAdmin?.role === 'main' && ' · 以前的紀錄請到「客人名單」查看'}</p>
               </div>
@@ -2732,9 +2770,13 @@ function App() {
                             </label>
                           </td>
                           <td className="p-4">
-                            <span className={`px-2 py-1 text-[10px] font-bold rounded ${b.isBulk ? 'bg-purple-900 text-purple-300 border border-purple-700' : 'bg-blue-800 text-blue-300 border border-blue-700'}`}>
-                              {b.isBulk ? '週期' : '臨打'}
-                            </span>
+                            {(() => {
+                              const lesson = bookingLessonType(b);
+                              const cls = lesson === 'resident' ? 'bg-emerald-900 text-emerald-300 border border-emerald-700'
+                                : lesson === 'coach' ? 'bg-yellow-900/60 text-yellow-300 border border-yellow-700'
+                                : b.isBulk ? 'bg-purple-900 text-purple-300 border border-purple-700' : 'bg-blue-800 text-blue-300 border border-blue-700';
+                              return <span className={`px-2 py-1 text-[10px] font-bold rounded whitespace-nowrap ${cls}`}>{lesson === 'resident' ? '駐館教練' : lesson === 'coach' ? '一般教練' : b.isBulk ? '週期' : '臨打'}</span>;
+                            })()}
                           </td>
                           <td className="p-4">
                             <div className="flex flex-wrap gap-2">
@@ -2815,19 +2857,20 @@ function App() {
                 </div>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm text-blue-100 min-w-[720px]">
+                <table className="w-full text-left text-sm text-blue-100 min-w-[880px]">
                   <thead className="bg-blue-900 text-yellow-500 font-semibold border-b-2 border-blue-800">
                     <tr>
                       <th className="p-4 whitespace-nowrap">姓名</th>
                       <th className="p-4 whitespace-nowrap">手機號碼 / 類型</th>
                       <th className="p-4 text-center whitespace-nowrap">預約次數</th>
+                      <th className="p-4 whitespace-nowrap">預約時段</th>
                       <th className="p-4 whitespace-nowrap">最近預約日期</th>
                       <th className="p-4 text-center whitespace-nowrap">爽約</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-blue-800/50">
                     {filteredCustomers.length === 0 ? (
-                      <tr><td colSpan="5" className="p-12 text-center text-blue-400 text-lg">{term ? '找不到符合的客人' : { walkin: '還沒有臨打客人', bulk: '還沒有週期預約', coach: currentAdmin?.role === 'main' ? '還沒有教練。到「臨打」或「週期」點兩下客人，再按「設為一般教練」或「設為駐館教練」' : '還沒有教練（由主管理員設定）' }[customerTab]}</td></tr>
+                      <tr><td colSpan="6" className="p-12 text-center text-blue-400 text-lg">{term ? '找不到符合的客人' : { walkin: '還沒有臨打客人', bulk: '還沒有週期預約', coach: currentAdmin?.role === 'main' ? '還沒有教練。到「臨打」或「週期」點兩下客人，再按「設為一般教練」或「設為駐館教練」' : '還沒有教練（由主管理員設定）' }[customerTab]}</td></tr>
                     ) : filteredCustomers.map(c => (
                       <React.Fragment key={c.key}>
                         <tr
@@ -2837,13 +2880,22 @@ function App() {
                           onClick={() => { if (isDoubleTap(c.key)) setExpandedPhone(expandedPhone === c.key ? null : c.key); }}
                           onKeyDown={e => { if (e.key === 'Enter') setExpandedPhone(expandedPhone === c.key ? null : c.key); }}
                           className={`cursor-pointer select-none transition-colors ${expandedPhone === c.key ? 'bg-blue-900/60' : 'hover:bg-blue-900/40'}`}>
-                          <td className="p-4 font-bold text-white">{expandedPhone === c.key ? <i className="fas fa-chevron-down mr-2 text-blue-400 text-[12px]"></i> : <i className="fas fa-chevron-right mr-2 text-blue-400 text-[12px]"></i>}{c.name}{customerCategories[c.key] === 'resident' && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-900 text-emerald-300 border border-emerald-700 whitespace-nowrap">駐館教練</span>}{customerCategories[c.key] === 'coach' && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-yellow-900/60 text-yellow-300 border border-yellow-700 whitespace-nowrap">一般教練</span>}{(() => { const n = c.bookings.filter(b => isUnpaidBulk(b) && isBookingOver(b) && coachTypeOf(b) !== 'resident').length; return n > 0 && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-900 text-red-300 border border-red-700 whitespace-nowrap">打完未付 {n} 次</span>; })()}</td>
+                          <td className="p-4 font-bold text-white">{expandedPhone === c.key ? <i className="fas fa-chevron-down mr-2 text-blue-400 text-[12px]"></i> : <i className="fas fa-chevron-right mr-2 text-blue-400 text-[12px]"></i>}{c.name}{lessonTypeOf(c.key, c.name) === 'resident' && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-900 text-emerald-300 border border-emerald-700 whitespace-nowrap">駐館教練</span>}{lessonTypeOf(c.key, c.name) === 'coach' && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-yellow-900/60 text-yellow-300 border border-yellow-700 whitespace-nowrap">一般教練</span>}{(() => { const n = c.bookings.filter(b => isUnpaidBulk(b) && isBookingOver(b) && coachTypeOf(b) !== 'resident').length; return n > 0 && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-900 text-red-300 border border-red-700 whitespace-nowrap">打完未付 {n} 次</span>; })()}</td>
                           <td className="p-4 font-mono text-blue-200">
                             {c.kind === 'bulk' && <span className="px-2 py-1 text-[10px] font-bold rounded bg-purple-900 text-purple-300 border border-purple-700 font-sans">週期預約</span>}
                             {c.kind === 'phone' && c.phone}
                             {c.kind === 'internal' && <>{c.otherPhone || <span className="text-blue-500">—</span>} <span className="ml-1 px-2 py-1 text-[10px] font-bold rounded bg-blue-800 text-blue-300 border border-blue-700 font-sans">後台建立</span></>}
                           </td>
                           <td className="p-4 text-center"><span className="bg-blue-800 text-yellow-400 px-3 py-1 rounded-full font-bold text-xs">{c.bookings.length} 次</span></td>
+                          <td className="p-4 text-blue-100">
+                            {(() => { const sum = slotSummary(c); return (
+                              <div className="space-y-0.5">
+                                {sum.lines.map(line => <div key={line} className="text-xs whitespace-nowrap">{line}</div>)}
+                                {sum.more > 0 && <div className="text-[11px] text-blue-400">還有 {sum.more} 種時段，點兩下看全部</div>}
+                                {sum.next && <div className="text-[11px] text-blue-400">下次 {shortDate(sum.next.date)}（{weekdayOf(sum.next.date)}）</div>}
+                              </div>
+                            ); })()}
+                          </td>
                           <td className="p-4 text-blue-300">{c.lastDate}</td>
                           <td className="p-4 text-center">
                             {c.noShows > 0
@@ -2853,14 +2905,15 @@ function App() {
                         </tr>
                         {expandedPhone === c.key && (
                           <tr className="bg-blue-900/30">
-                            <td colSpan="5" className="p-4">
+                            <td colSpan="6" className="p-4">
                               {(() => {
                                 const history = c.bookings.filter(b => b.date <= todayString);
-                                const upcomingCount = c.bookings.length - history.length;
+                                const upcoming = c.bookings.filter(b => b.date > todayString).sort((a, b) => a.date.localeCompare(b.date));
+                                const upcomingCount = upcoming.length;
                                 return (
                               <div className="space-y-2">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <p className="text-sm font-bold text-yellow-400">過去紀錄（含今天）· {history.length} 筆{upcomingCount > 0 && <span className="text-blue-300 font-normal">　另有 {upcomingCount} 筆之後的預約，在「預約列表」</span>}</p>
+                                  <p className="text-sm font-bold text-yellow-400">過去紀錄（含今天）· {history.length} 筆{upcomingCount > 0 && <span className="text-blue-300 font-normal">　之後的預約 {upcomingCount} 筆列在下面</span>}</p>
                                   <div className="flex flex-wrap gap-2">
                                     {currentAdmin?.role === 'main' && deleteMode && history.some(isExpiredUnconfirmed) && (
                                       <button onClick={() => deleteRecords(history.filter(isExpiredUnconfirmed), `確定要刪除「${c.name}」時間已過、還沒確認的預約嗎？\n\n共 ${history.filter(isExpiredUnconfirmed).length} 筆，刪除後無法復原。`)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-red-700 bg-red-900 text-red-200 hover:bg-red-600 hover:text-white transition-colors">刪除過期未確認（{history.filter(isExpiredUnconfirmed).length} 筆）</button>
@@ -2910,6 +2963,28 @@ function App() {
                                     </div>
                                   );
                                 })}
+                                {upcomingCount > 0 && (
+                                  <div className="pt-2 space-y-2">
+                                    <p className="text-sm font-bold text-yellow-400">之後的預約 · {upcomingCount} 筆</p>
+                                    {upcoming.map(b => (
+                                      <div key={b.id} className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border bg-blue-950/60 border-blue-800">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <span className="font-medium text-white">{b.date}（{weekdayOf(b.date)}）</span>
+                                          <span className="text-blue-300">第 {b.court.join(', ')} 場地</span>
+                                          {b.times.map(t => <span key={t} className="bg-blue-800 border border-blue-700 text-yellow-300 px-2 py-0.5 rounded text-xs whitespace-nowrap">{displayTime(t)}</span>)}
+                                          {isUnpaidBulk(b)
+                                            ? <span className={`px-1.5 py-0.5 rounded text-xs font-bold border bg-blue-900 border-blue-700 ${unpaidLabel(b).cls}`}>{unpaidLabel(b).text}</span>
+                                            : <span className={`text-xs font-bold ${b.isConfirmed ? 'text-green-400' : 'text-yellow-400'}`}>{b.isConfirmed ? (b.isBulk ? (coachTypeOf(b) === 'coach' ? '已付訂金' : '已付款') : '已確認') : '待確認'}</span>}
+                                        </div>
+                                        {b.isBulk && (
+                                          <button onClick={() => toggleConfirmStatus(b.id)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${b.isConfirmed ? 'bg-blue-900 border-blue-600 text-blue-200 hover:border-yellow-400' : 'bg-green-700 border-green-500 text-white hover:bg-green-600'}`}>
+                                            {coachTypeOf(b) === 'coach' ? (b.isConfirmed ? '改回未付訂金' : '標記已付訂金') : b.isConfirmed ? '改回未付款' : '標記已付款'}
+                                          </button>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                                 );
                               })()}
@@ -3340,7 +3415,7 @@ function App() {
                     </button>
                   ))}
                 </div>
-                {bulkData.mode === 'single' && <p className="text-xs text-blue-300 -mt-2">例如電話預約：不限 {BOOKING_DAYS} 天內、不需匯款後五碼，建立後直接是「已確認」，在列表中顯示為臨打。</p>}
+                {bulkData.mode === 'single' && <p className="text-xs text-blue-300 -mt-2">例如電話預約或教練單次授課：不限 {BOOKING_DAYS} 天內、不需匯款後五碼，建立後直接是「已確認」。</p>}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
@@ -3371,6 +3446,22 @@ function App() {
                   </div>
                   )}
                 </div>
+
+                {bulkData.mode === 'single' && currentAdmin?.role === 'main' && (
+                  <div>
+                    <span className="block text-sm font-medium text-blue-200 mb-1.5">預約對象</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" role="radiogroup" aria-label="預約對象">
+                      {[['paid', '一般客人', '列表顯示為臨打'], ['coach', '一般教練授課', '列表顯示為一般教練'], ['resident', '駐館教練授課', '列表顯示為駐館教練']].map(([payer, label, hint]) => (
+                        <button key={payer} type="button" role="radio" aria-checked={bulkData.payer === payer} onClick={() => setBulkData({ ...bulkData, payer })}
+                          className={`text-left p-3 rounded-lg border-2 transition-all ${bulkData.payer === payer ? 'bg-yellow-500 border-yellow-400 text-ink' : 'bg-blue-900 border-blue-700 text-white hover:border-yellow-400'}`}>
+                          <span className="block font-bold text-sm">{label}</span>
+                          <span className={`block text-[11px] mt-0.5 ${bulkData.payer === payer ? '' : 'text-blue-300'}`}>{hint}</span>
+                        </button>
+                      ))}
+                    </div>
+                    {bulkData.payer !== 'paid' && <p className="text-[11px] text-blue-400 mt-1.5">建立後「{bulkData.name.trim() || '這個名稱'}」會放到客人名單的「教練」。同一位教練請用相同的名字，系統才會認得。</p>}
+                  </div>
+                )}
 
                 {bulkData.mode === 'bulk' && (
                   <div>
