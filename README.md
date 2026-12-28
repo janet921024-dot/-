@@ -43,3 +43,4 @@ npm run build
 21. `supabase/021_coach_deposit_main_only.sql`：一般教練的訂金只有主管理員可以確認；副管理員標記的爽約只有主管理員能取消
 22. `supabase/022_editable_terms.sql`：預約系統使用條款可以在後台「設定」修改
 23. `supabase/023_device_limit.sql`：副管理員可以使用的電腦最多 3 台
+24. `supabase/024_open_play_times.sql`：暢打時段可以在後台「暢打管理」每天調整

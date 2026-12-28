@@ -1327,6 +1327,8 @@ function App() {
   const [slots, setSlots] = useState([]); // 公開的場地佔用格 { date, time, court }
   const [adminBookings, setAdminBookings] = useState([]); // 管理員才讀得到的完整預約
   const [openPlayOverrides, setOpenPlayOverrides] = useState({}); // { 'YYYY-MM-DD': ['1', '2'] }
+  const [openPlayTimeOverrides, setOpenPlayTimeOverrides] = useState({}); // { 'YYYY-MM-DD': ['12:00', '13:00', …] } 當天暢打時段改過
+  const [opTimesSupported, setOpTimesSupported] = useState(null); // null = 不確定（還沒有任何調整紀錄）
   const [dataLoaded, setDataLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -1475,7 +1477,7 @@ function App() {
   const loadPublic = async () => {
     const [slotRes, opRes] = await Promise.all([
       fetchAll(() => db.from('booking_slots').select('date, time, court').gte('date', todayString).lte('date', maxDateString)),
-      fetchAll(() => db.from('open_play_overrides').select('date, courts')),
+      fetchAll(() => db.from('open_play_overrides').select('*')),
     ]);
     if (slotRes.error || opRes.error) {
       setLoadError('無法連線到預約系統，請檢查網路後重新整理頁面。');
@@ -1484,6 +1486,9 @@ function App() {
     setLoadError('');
     setSlots(slotRes.data);
     setOpenPlayOverrides(Object.fromEntries(opRes.data.map(r => [r.date, r.courts])));
+    // 暢打時段的調整（還沒執行 024 時沒有 times 欄位）
+    setOpTimesSupported(opRes.data.length === 0 ? opTimesSupported : opRes.data.some(r => 'times' in r));
+    setOpenPlayTimeOverrides(Object.fromEntries(opRes.data.filter(r => Array.isArray(r.times) && r.times.length > 0).map(r => [r.date, r.times])));
     setDataLoaded(true);
     // 店家資訊讀不到時沿用預設值，不影響預約
     const { data: shopRow } = await db.from('shop_settings').select('*').eq('id', 1).maybeSingle();
@@ -1617,6 +1622,7 @@ function App() {
   const [selectedGridDate, setSelectedGridDate] = useState(todayString);
   const [opManageDate, setOpManageDate] = useState(todayString);
   const [editingOpCourts, setEditingOpCourts] = useState([]);
+  const [editingOpRange, setEditingOpRange] = useState({ start: 13, end: 17 }); // 暢打時段：start 點到 end 點
 
   const displayTime = (timeVal) => {
     const h = parseInt(timeVal.split(':')[0], 10);
@@ -1638,11 +1644,21 @@ function App() {
     return ["2", "3", "4"];
   };
 
-  const getOpenPlayTimes = (dateString) => {
+  // 程式預設的暢打時段（後台沒調整時）
+  const defaultOpenPlayTimes = (dateString) => {
     const day = new Date(dateString).getDay();
     if (day >= 1 && day <= 5) return ["13:00", "14:00", "15:00", "16:00"]; // 平日 13-17（與 supabase/020 一致）
     return ["18:00", "19:00", "20:00", "21:00"]; // 假日 18-22
   };
+  const getOpenPlayTimes = (dateString) => {
+    if (openPlayTimeOverrides[dateString]) return openPlayTimeOverrides[dateString];
+    return defaultOpenPlayTimes(dateString);
+  };
+
+  // 暢打時段 ↔ 開始、結束的整點
+  const rangeOfTimes = (times) => { const hs = times.map(t => parseInt(t, 10)); return { start: Math.min(...hs), end: Math.max(...hs) + 1 }; };
+  const timesOfRange = ({ start, end }) => Array.from({ length: Math.max(0, end - start) }, (_, i) => `${pad2(start + i)}:00`);
+  const openOpManage = (date) => { setEditingOpCourts(getOpenPlayCourts(date)); setEditingOpRange(rangeOfTimes(getOpenPlayTimes(date))); };
 
   const isCourtBlockedByOpenPlay = (dateStr, timeStr, courtStr) => {
     const opTimes = getOpenPlayTimes(dateStr);
@@ -2822,7 +2838,7 @@ function App() {
                   </button>
                 )}
                 {currentAdmin?.role === 'main' && (
-                  <button onClick={() => { setAdminTab('openplay'); setEditingOpCourts(getOpenPlayCourts(opManageDate)); }} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'openplay' ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
+                  <button onClick={() => { setAdminTab('openplay'); openOpManage(opManageDate); }} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'openplay' ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
                     <BadmintonIcon className="text-[16px] mr-2" /> 暢打管理
                   </button>
                 )}
@@ -3297,7 +3313,7 @@ function App() {
                   <h3 className="text-xl font-bold text-yellow-400 flex items-center mb-1">
                     <BadmintonIcon className="text-[22px] mr-2" /> 暢打與包場設定
                   </h3>
-                  <p className="text-sm text-blue-300">手動調整每日保留給「暢打」的場地數量。遇到全館包場時，可一鍵取消該日暢打。</p>
+                  <p className="text-sm text-blue-300">手動調整每日「暢打」的時段與保留場地。時間變長或變短時改時段；遇到全館包場時，可一鍵取消該日暢打。</p>
                 </div>
               </div>
 
@@ -3307,13 +3323,34 @@ function App() {
                     <label className="block text-sm font-bold text-blue-200 mb-2">1. 選擇要調整的日期</label>
                     <input type="date" value={opManageDate} onChange={e => {
                         setOpManageDate(e.target.value);
-                        setEditingOpCourts(getOpenPlayCourts(e.target.value));
+                        if (e.target.value) openOpManage(e.target.value);
                     }} className="w-full bg-blue-950 border border-blue-600 rounded-lg p-3 text-white focus:outline-none focus:border-yellow-400 cursor-pointer" />
-                    <div className="mt-3 bg-blue-950/80 p-3 rounded-lg border border-blue-800">
-                      <p className="text-sm text-blue-200">
-                        <span className="font-bold text-yellow-400">該日暢打時段：</span>
-                        {getOpenPlayTimes(opManageDate).map(t => displayTime(t)).join(', ')}
-                      </p>
+                    <div className="mt-3 bg-blue-950/80 p-3 rounded-lg border border-blue-800 space-y-2">
+                      <p className="text-sm font-bold text-yellow-400">該日暢打時段（可調整）</p>
+                      {(() => {
+                        const def = rangeOfTimes(defaultOpenPlayTimes(opManageDate));
+                        const isDefault = editingOpRange.start === def.start && editingOpRange.end === def.end;
+                        const day = new Date(opManageDate).getDay();
+                        const firstHour = day === 0 || day === 6 ? 7 : 9;
+                        const selCls = 'bg-blue-900 border border-blue-600 rounded-lg p-2 text-white focus:outline-none focus:border-yellow-400 cursor-pointer';
+                        return (<>
+                          <div className="flex flex-wrap items-center gap-2 text-sm text-blue-200">
+                            <label className="sr-only" htmlFor="op-start">開始</label>
+                            <select id="op-start" value={editingOpRange.start} onChange={e => { const start = parseInt(e.target.value, 10); setEditingOpRange(r => ({ start, end: Math.max(r.end, start + 1) })); }} className={selCls}>
+                              {Array.from({ length: 22 - firstHour }, (_, i) => firstHour + i).map(h => <option key={h} value={h}>{pad2(h)}:00</option>)}
+                            </select>
+                            <span>到</span>
+                            <label className="sr-only" htmlFor="op-end">結束</label>
+                            <select id="op-end" value={editingOpRange.end} onChange={e => setEditingOpRange(r => ({ ...r, end: parseInt(e.target.value, 10) }))} className={selCls}>
+                              {Array.from({ length: 22 - editingOpRange.start }, (_, i) => editingOpRange.start + 1 + i).map(h => <option key={h} value={h}>{pad2(h)}:00</option>)}
+                            </select>
+                            <span className="text-blue-400">（{editingOpRange.end - editingOpRange.start} 小時）</span>
+                          </div>
+                          <p className="text-xs text-blue-400">
+                            預設 {pad2(def.start)}:00～{pad2(def.end)}:00{isDefault ? '（目前是預設）' : <>　<button type="button" onClick={() => setEditingOpRange(def)} className="text-yellow-400 underline underline-offset-2">恢復預設時段</button></>}
+                          </p>
+                        </>);
+                      })()}
                     </div>
                   </div>
 
@@ -3329,7 +3366,7 @@ function App() {
                       {[1, 2, 3, 4].map(court => {
                         const cStr = court.toString();
                         const isSelected = editingOpCourts.includes(cStr);
-                        const isBookedByUser = bookings.some(b => b.date === opManageDate && b.court.includes(cStr) && b.times.some(t => getOpenPlayTimes(opManageDate).includes(t)));
+                        const isBookedByUser = bookings.some(b => b.date === opManageDate && b.court.includes(cStr) && b.times.some(t => timesOfRange(editingOpRange).includes(t)));
 
                         return (
                           <label key={court} className={`relative flex flex-col items-center justify-center p-4 rounded-xl border-2 cursor-pointer transition-all ${isSelected ? 'bg-purple-900/50 border-purple-400 shadow-md' : 'bg-blue-900/50 border-blue-700 hover:border-purple-400'}`}>
@@ -3348,10 +3385,21 @@ function App() {
                     </div>
 
                     <button onClick={async () => {
-                      const { error } = await db.from('open_play_overrides').upsert({ date: opManageDate, courts: [...editingOpCourts].sort() });
+                      const newTimes = timesOfRange(editingOpRange);
+                      const isDefault = newTimes.join() === defaultOpenPlayTimes(opManageDate).join();
+                      const courts = [...editingOpCourts].sort();
+                      // 新的暢打時段與場地，和已經有人預約的時段重疊：先提醒（已經預約的不會被取消）
+                      const clashes = bookings.filter(b => b.date === opManageDate && b.court.some(c => courts.includes(c)) && b.times.some(t => newTimes.includes(t)));
+                      if (clashes.length > 0 && !confirm(`這個時段與場地已經有 ${clashes.length} 筆預約：\n\n${clashes.map(b => `${b.name}　${b.times.map(displayTime).join('、')}　第 ${b.court.join(', ')} 場`).join('\n')}\n\n儲存後這些預約不會被取消，請自行和客人協調或移動場地。確定要儲存嗎？`)) return;
+                      const row = { date: opManageDate, courts };
+                      if (!isDefault) row.times = newTimes;
+                      else if (opTimesSupported !== false) row.times = null;
+                      let { error } = await db.from('open_play_overrides').upsert(row);
+                      // 還沒執行 024：時段是預設就只存場地
+                      if (error && isDefault && /times/.test(error.message || '')) ({ error } = await db.from('open_play_overrides').upsert({ date: opManageDate, courts }));
                       refreshAll();
-                      if (error) { alert(errorText(error)); return; }
-                      alert(`${opManageDate} 暢打保留場地設定成功！`);
+                      if (error) { alert(/times/.test(error.message || '') ? '資料庫還沒有調整暢打時間的功能，請先在 Supabase 執行 024_open_play_times.sql' : errorText(error)); return; }
+                      alert(`${opManageDate} 暢打設定成功！\n時段：${pad2(editingOpRange.start)}:00～${pad2(editingOpRange.end)}:00\n場地：${courts.length ? `第 ${courts.join('、')} 場` : '不保留（包場）'}`);
                     }} className="w-full py-3 bg-yellow-500 text-ink font-bold rounded-xl hover:bg-yellow-400 transition-shadow shadow-lg flex items-center justify-center">
                       <i className="fas fa-save mr-2 text-[18px]"></i> 儲存此日設定
                     </button>
