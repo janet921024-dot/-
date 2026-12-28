@@ -143,6 +143,19 @@ const termsSections = (phone) => [
   ] },
 ];
 
+// 條款開頭的說明
+const TERMS_INTRO = '歡迎使用冠軍羽球館（國光店）預約系統（以下簡稱「本館」）。預約或進入場館前，請先閱讀以下條款。勾選「我已閱讀並同意」或完成預約，即表示您同意遵守本條款。';
+// 預設條款轉成後台可以修改的文字：「一、」開頭是標題，「・」開頭是小項目，其他每一行是一段
+const defaultTermsText = (phone) => [
+  TERMS_INTRO,
+  ...termsSections(phone).flatMap(sec => ['', sec.title, ...sec.items.flatMap(item => typeof item === 'string' ? [item] : [item.text, ...item.list.map(li => `・${li}`)])]),
+].join('\n');
+// 後台修改過的文字轉回畫面：{ kind: 'h' 標題 | 'li' 小項目 | 'p' 段落, text }
+const parseTermsText = (text) => text.split('\n').map(l => l.trim()).filter(Boolean).map(l =>
+  /^[一二三四五六七八九十]+、/.test(l) ? { kind: 'h', text: l }
+  : /^[・•\-]\s*/.test(l) ? { kind: 'li', text: l.replace(/^[・•\-]\s*/, '') }
+  : { kind: 'p', text: l });
+
 // 資料庫欄位（底線命名）轉成畫面用的欄位
 const fromRow = (r) => ({
   id: r.id, date: r.date, times: r.times, court: r.court, name: r.name,
@@ -1360,6 +1373,11 @@ function App() {
   const [currentAdmin, setCurrentAdmin] = useState(null); // { role: 'main' | 'sub', email }
   const [shop, setShop] = useState(DEFAULT_SHOP);
   const [shopForm, setShopForm] = useState(DEFAULT_SHOP);
+  // 使用條款：資料庫有存（後台改過）就用資料庫的，沒有就用程式內建的
+  const [customTerms, setCustomTerms] = useState(null); // { text, updated } 或 null
+  const [termsForm, setTermsForm] = useState('');
+  const [termsNotice, setTermsNotice] = useState('');
+  const [termsPreview, setTermsPreview] = useState(null);
   const [shopNotice, setShopNotice] = useState('');
   const adminRef = useRef(null);
   adminRef.current = currentAdmin;
@@ -1467,7 +1485,10 @@ function App() {
     setDataLoaded(true);
     // 店家資訊讀不到時沿用預設值，不影響預約
     const { data: shopRow } = await db.from('shop_settings').select('*').eq('id', 1).maybeSingle();
-    if (shopRow) setShop(shopFromRow(shopRow));
+    if (shopRow) {
+      setShop(shopFromRow(shopRow));
+      setCustomTerms(shopRow.terms_text && shopRow.terms_text.trim() ? { text: shopRow.terms_text, updated: shopRow.terms_updated } : null);
+    }
   };
 
   const loadAdmin = async () => {
@@ -1936,6 +1957,20 @@ function App() {
     setShopNotice('已儲存，客人的預約頁面會立即顯示新資料');
   };
 
+  const saveTerms = async () => {
+    const text = termsForm.replace(/\r/g, '').trim();
+    if (!text) { setTermsNotice('條款不能是空的；要回到原本的內容請按「還原成預設內容」'); return; }
+    if (!confirm('確定要儲存使用條款嗎？\n\n儲存後客人的預約網頁會馬上顯示新的條款，版本日期改成今天。')) return;
+    const { data, error } = await db.from('shop_settings').update({ terms_text: text, terms_updated: todayString }).eq('id', 1).select().maybeSingle();
+    if (error || !data) {
+      setTermsNotice(/terms_text|terms_updated|column/.test(error?.message || '') ? '資料庫還沒有這個功能，請先在 Supabase 執行 022_editable_terms.sql' : '儲存失敗，請以主管理員登入後再試一次');
+      return;
+    }
+    setCustomTerms({ text: data.terms_text, updated: data.terms_updated });
+    setTermsForm(data.terms_text);
+    setTermsNotice('已儲存，客人的預約網頁會立即顯示新的條款');
+  };
+
   // 資料庫還沒執行 004_sub_admin_accounts.sql 時的提示
   const subAdminErrorText = (error) => {
     const message = error?.message || '';
@@ -2264,26 +2299,37 @@ function App() {
     </header>
   );
 
-  const siteFooter = (
-    <footer className="max-w-2xl mx-auto px-4 pb-10 text-center text-sm text-blue-300 space-y-1">
-      <p>
-        預約問題、改期或取消請來電：
-        <a href={`tel:${shop.contactPhone.replace(/[^0-9+]/g, '')}`} className="text-yellow-400 font-bold underline underline-offset-2 whitespace-nowrap">{shop.contactPhone}</a>
-      </p>
-      <p className="text-xs text-blue-400"><button type="button" onClick={() => setShowTerms(true)} className="underline underline-offset-2 hover:text-yellow-400">預約系統使用條款</button></p>
-      <p className="text-xs text-blue-400">冠軍羽球館（國光店）· <a href={MAP_URL} target="_blank" rel="noopener" className="underline underline-offset-2 hover:text-yellow-400">{SHOP_ADDRESS}</a></p>
-      {showTerms && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3 sm:p-6 text-left" role="dialog" aria-modal="true" aria-labelledby="terms-title" onClick={() => setShowTerms(false)}>
+  // 使用條款視窗（客人頁面與後台預覽共用）
+  const termsModal = (
+    <>
+      {(showTerms || termsPreview !== null) && (() => {
+        const closeTerms = () => { setShowTerms(false); setTermsPreview(null); };
+        const text = termsPreview !== null ? termsPreview : customTerms ? customTerms.text : null;
+        const version = termsPreview !== null ? `${todayString}（預覽，還沒儲存）` : customTerms ? customTerms.updated || TERMS_VERSION : TERMS_VERSION;
+        return (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3 sm:p-6 text-left" role="dialog" aria-modal="true" aria-labelledby="terms-title" onClick={closeTerms}>
           <div className="bg-blue-950 border border-blue-700 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-4 border-b border-blue-800">
               <div>
                 <h2 id="terms-title" className="text-lg font-bold text-yellow-400">冠軍羽球館（國光店）預約系統使用條款</h2>
-                <p className="text-xs text-blue-400 mt-0.5">版本日期：{TERMS_VERSION}</p>
+                <p className="text-xs text-blue-400 mt-0.5">版本日期：{version}</p>
               </div>
-              <button type="button" onClick={() => setShowTerms(false)} aria-label="關閉" className="p-2 text-blue-300 hover:text-white"><i className="fas fa-xmark text-[20px]"></i></button>
+              <button type="button" onClick={closeTerms} aria-label="關閉" className="p-2 text-blue-300 hover:text-white"><i className="fas fa-xmark text-[20px]"></i></button>
             </div>
             <div className="overflow-y-auto custom-scrollbar px-5 py-4 space-y-5 text-sm text-blue-100 leading-relaxed">
-              <p>歡迎使用冠軍羽球館（國光店）預約系統（以下簡稱「本館」）。預約或進入場館前，請先閱讀以下條款。勾選「我已閱讀並同意」或完成預約，即表示您同意遵守本條款。</p>
+              {text !== null ? (() => {
+                // 連續的小項目放在同一個清單
+                const blocks = [];
+                parseTermsText(text).forEach(line => {
+                  const last = blocks[blocks.length - 1];
+                  if (line.kind === 'li' && last && last.kind === 'ul') last.items.push(line.text);
+                  else blocks.push(line.kind === 'li' ? { kind: 'ul', items: [line.text] } : line);
+                });
+                return blocks.map((b, i) => b.kind === 'h' ? <h3 key={i} className="font-bold text-white text-base pt-2">{b.text}</h3>
+                  : b.kind === 'ul' ? <ul key={i} className="list-disc pl-6 space-y-0.5">{b.items.map((li, j) => <li key={j}>{li}</li>)}</ul>
+                  : <p key={i}>{b.text}</p>);
+              })() : <>
+              <p>{TERMS_INTRO}</p>
               {termsSections(shop.contactPhone).map(sec => (
                 <section key={sec.title} className="space-y-1.5">
                   <h3 className="font-bold text-white text-base">{sec.title}</h3>
@@ -2295,14 +2341,28 @@ function App() {
                   ))}
                 </section>
               ))}
+              </>}
               <p className="text-right text-blue-300">冠軍羽球館（國光店）</p>
             </div>
             <div className="px-5 py-3 border-t border-blue-800 flex justify-end">
-              <button type="button" onClick={() => setShowTerms(false)} className="px-6 py-2 rounded-xl bg-yellow-500 text-ink font-bold hover:bg-yellow-400">我知道了</button>
+              <button type="button" onClick={closeTerms} className="px-6 py-2 rounded-xl bg-yellow-500 text-ink font-bold hover:bg-yellow-400">{termsPreview !== null ? '關閉預覽' : '我知道了'}</button>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
+    </>
+  );
+
+  const siteFooter = (
+    <footer className="max-w-2xl mx-auto px-4 pb-10 text-center text-sm text-blue-300 space-y-1">
+      <p>
+        預約問題、改期或取消請來電：
+        <a href={`tel:${shop.contactPhone.replace(/[^0-9+]/g, '')}`} className="text-yellow-400 font-bold underline underline-offset-2 whitespace-nowrap">{shop.contactPhone}</a>
+      </p>
+      <p className="text-xs text-blue-400"><button type="button" onClick={() => setShowTerms(true)} className="underline underline-offset-2 hover:text-yellow-400">預約系統使用條款</button></p>
+      <p className="text-xs text-blue-400">冠軍羽球館（國光店）· <a href={MAP_URL} target="_blank" rel="noopener" className="underline underline-offset-2 hover:text-yellow-400">{SHOP_ADDRESS}</a></p>
+      {termsModal}
     </footer>
   );
 
@@ -2717,6 +2777,7 @@ function App() {
 
     return (
       <div className="min-h-screen bg-blue-900 p-4 sm:p-6 font-sans">
+        {termsModal}
         <div className="max-w-7xl mx-auto">
           <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-6 gap-4 bg-blue-950 p-4 rounded-xl border border-blue-800 shadow-lg">
             <div className="shrink-0">
@@ -2758,7 +2819,7 @@ function App() {
                 )}
                 {/* 設定只給主管理員；副管理員的密碼由主管理員在這裡修改 */}
                 {currentAdmin?.role === 'main' && (
-                  <button onClick={() => { setAdminTab('settings'); setPwdNotice(''); setShopNotice(''); setShopForm(shop); loadAdmins(); }} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'settings' ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
+                  <button onClick={() => { setAdminTab('settings'); setPwdNotice(''); setShopNotice(''); setShopForm(shop); setTermsNotice(''); setTermsForm(customTerms ? customTerms.text : defaultTermsText(shop.contactPhone)); loadAdmins(); }} className={`flex-1 sm:flex-none flex items-center justify-center px-4 py-2 rounded-md text-sm font-bold transition-all whitespace-nowrap ${adminTab === 'settings' ? 'bg-yellow-500 text-ink shadow' : 'text-blue-300 hover:text-white'}`}>
                     <i className="fas fa-cog text-[16px] mr-2"></i> 設定
                   </button>
                 )}
@@ -3428,6 +3489,25 @@ function App() {
                     {shopNotice && <p className="text-yellow-300 text-sm font-medium">{shopNotice}</p>}
                     <button type="submit" className="w-full sm:w-auto px-6 py-2.5 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400">儲存店家資訊</button>
                   </form>
+                )}
+
+                {currentAdmin?.role === 'main' && (
+                  <div className="bg-blue-900/40 p-5 rounded-xl border border-blue-700/50 space-y-3 md:col-span-2">
+                    <h4 className="text-white font-bold flex items-center"><i className="fas fa-file-contract text-yellow-500 mr-2"></i> 預約系統使用條款</h4>
+                    <p className="text-xs text-blue-300 leading-relaxed">
+                      客人在預約網頁看到、送出前要勾選同意的條款。直接在下面修改文字：<br/>
+                      ・「一、」「二、」這樣開頭的一行是<b className="text-yellow-400">標題</b>；「・」開頭的一行是<b className="text-yellow-400">小項目</b>；其他每一行是一段。<br/>
+                      ・先按「預覽」看看客人會看到什麼，再按「儲存」。儲存後版本日期會自動改成今天。<br/>
+                      ・{customTerms ? `目前使用的是 ${customTerms.updated || ''} 儲存的版本。` : '目前使用的是系統預設的版本。'}注意：條款裡寫的電話、天數不會跟著「店家資訊」自動改，改了要記得一起改這裡。
+                    </p>
+                    <textarea aria-label="使用條款內容" value={termsForm} onChange={e => { setTermsForm(e.target.value); setTermsNotice(''); }} rows={18} className="w-full bg-blue-950 border border-blue-600 rounded-lg p-3 text-white text-sm leading-relaxed focus:outline-none focus:border-yellow-400 custom-scrollbar" />
+                    {termsNotice && <p className="text-yellow-300 text-sm font-medium">{termsNotice}</p>}
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={() => setTermsPreview(termsForm)} className="px-5 py-2.5 rounded-lg border border-blue-500 bg-blue-900 text-blue-100 font-bold hover:border-yellow-400">預覽</button>
+                      <button type="button" onClick={saveTerms} className="px-6 py-2.5 bg-yellow-500 text-ink font-bold rounded-lg hover:bg-yellow-400">儲存使用條款</button>
+                      <button type="button" onClick={() => { if (confirm('要把下面的文字換回系統預設的條款嗎？\n\n（換回後還要按「儲存」才會生效）')) { setTermsForm(defaultTermsText(shop.contactPhone)); setTermsNotice('已換回預設內容，按「儲存使用條款」才會生效'); } }} className="px-5 py-2.5 rounded-lg border border-blue-600 text-blue-300 font-bold hover:text-white">還原成預設內容</button>
+                    </div>
+                  </div>
                 )}
               </div>
             </div>
