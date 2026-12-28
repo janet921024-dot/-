@@ -45,6 +45,8 @@ const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
 // 資料庫回傳的錯誤代碼（見 supabase/schema.sql）對應的提示文字
 // 臨打開放預約的天數：今天起到幾天後（要與 supabase/020_booking_window_open_play.sql 一致）
 const BOOKING_DAYS = 14;
+// 副管理員可以使用的電腦最多幾台（要與 supabase/023_device_limit.sql 一致）
+const MAX_DEVICES = 3;
 
 const ERROR_MESSAGES = {
   COACH_DEPOSIT_MAIN_ONLY: '一般教練的訂金只有主管理員可以確認。',
@@ -1931,8 +1933,12 @@ function App() {
   };
   const approveThisDevice = async () => {
     if (!DEVICE_TOKEN) { setDeviceNotice('這個瀏覽器不能保存裝置代碼（可能是無痕模式），請用一般視窗打開後台再授權。'); return; }
+    if (Array.isArray(devices) && devices.length >= MAX_DEVICES && !devices.some(d => d.token === DEVICE_TOKEN)) {
+      setDeviceNotice(`最多只能授權 ${MAX_DEVICES} 台電腦，請先取消一台不用的，再授權這台。`); return;
+    }
     const label = deviceLabel.trim().slice(0, 30) || '公用電腦';
     const { error } = await db.from('admin_devices').upsert({ token: DEVICE_TOKEN, label });
+    if (error && /DEVICE_LIMIT/.test(error.message || '')) { setDeviceNotice(`最多只能授權 ${MAX_DEVICES} 台電腦，請先取消一台不用的，再授權這台。`); loadDevices(); return; }
     if (error) { setDeviceNotice(/admin_devices/.test(error.message || '') ? '資料庫還沒有這個功能，請先在 Supabase 執行 019_sub_admin_devices.sql' : errorText(error)); return; }
     setDeviceNotice(`已授權這台電腦（${label}）。副管理員現在可以在這台電腦登入。`);
     loadDevices();
@@ -3408,7 +3414,11 @@ function App() {
                           ))}
                         </ul>
                       )}
-                    {!devices.some(d => d.token === DEVICE_TOKEN) && (
+                    <p className="text-xs text-blue-300">已授權 {devices.length} / {MAX_DEVICES} 台</p>
+                    {!devices.some(d => d.token === DEVICE_TOKEN) && devices.length >= MAX_DEVICES && (
+                      <p className="text-sm text-yellow-300">已經授權 {MAX_DEVICES} 台（上限）。要授權這台，請先在上面取消一台不用的。</p>
+                    )}
+                    {!devices.some(d => d.token === DEVICE_TOKEN) && devices.length < MAX_DEVICES && (
                       <div className="flex flex-wrap items-end gap-2">
                         <div className="grow max-w-xs">
                           <label htmlFor="device-label" className="block text-xs text-blue-300 mb-1">這台電腦的名稱</label>
