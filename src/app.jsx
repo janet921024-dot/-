@@ -78,6 +78,71 @@ const MAP_URL = `https://www.google.com/maps/search/?api=1&query=${encodeURIComp
 const DEFAULT_SHOP = { bankCode: '808', bankName: '玉山銀行', accountNumber: '0521979250523', contactPhone: '04-2407-0766' };
 const shopFromRow = (r) => ({ bankCode: r.bank_code, bankName: r.bank_name, accountNumber: r.account_number, contactPhone: r.contact_phone });
 
+// 預約系統使用條款（內容與 Claude 文件「冠軍羽球館（國光店）預約系統使用條款」一致；修改條款時兩邊一起改，並更新版本日期）
+const TERMS_VERSION = '2026-12-28';
+const termsSections = (phone) => [
+  { title: '一、預約方式', items: [
+    `1.1 預約範圍：線上僅開放臨打預約，可預約今天起 ${BOOKING_DAYS} 天內的時段。平日 9:00 至 22:00，週六、週日 7:00 至 22:00，每格 1 小時，可同時預約多個時段與多面場地（第 1 至 4 場）。`,
+    '1.2 預約流程：依序選擇日期、時段、場地，先匯款訂金，再填寫姓名、手機號碼（09 開頭 10 碼）及匯款帳號後五碼送出。',
+    '1.3 預約成立：送出後狀態為「等待店家確認」，店家核對匯款後改為「已確認成功」，預約才算成立。訂金未入帳或後五碼不符者，本館得取消該筆預約並釋出時段。',
+    '1.4 查詢預約：可於「查詢預約」輸入姓名、手機號碼及匯款後五碼，查看預約狀態。三項資料須與預約時完全相同。',
+    '1.5 暢打保留場地：暢打時段保留的場地無法線上預約，於「場地狀況」顯示為「暢打」。本館得因包場或活動調整每日保留場地。',
+    '1.6 週期預約：長期固定時段（月繳、季繳、半年繳、年繳）不開放線上預約，請直接洽詢本館，由店家建立。',
+  ] },
+  { title: '二、付款與使用時間', items: [
+    `2.1 訂金：每面場地每小時訂金新台幣 ${DEPOSIT_PER_COURT_HOUR} 元，系統會依場地數與時數自動計算，請匯入預約頁面顯示的本館帳戶。`,
+    '2.2 尾款：場租扣除訂金後的餘額，於到場時付清。',
+    '2.3 使用時間：請依預約時段準時入場、準時離場，以便下一組球友使用。超時使用將依實際時間加收場租，每 30 分鐘計費。如需續租，請告知櫃檯。',
+    '2.4 使用人數：每面場地使用人數不限，預約時段內場地由預約人使用。',
+  ] },
+  { title: '三、改期與未到場', items: [
+    `3.1 改期方式：改期一律以電話 ${phone} 告知，以本館接到電話的時間為準。`,
+    '3.2 不退款：預約成立後，除第 3.5、3.6 條情形外，已付訂金一律不退還，無法到場請改期。',
+    '3.3 改期規定：開場前 24 小時以前可改期，改至有空位的時段，訂金直接轉到新時段；開場前 24 小時內不受理改期。',
+    '3.4 未到場：未改期且未到場者，訂金不予退還，亦不予補時。',
+    '3.5 天災與停課停班：台中市政府宣布停止上班上課（如颱風）時，當日預約可免費改期，或申請訂金全額退款，由預約人選擇。',
+    `3.6 本館因素：因停電、設備故障、預約系統故障或其他本館因素導致場地無法使用，本館將安排補時、免費改期或訂金全額退款，由預約人選擇。第 3.5 條及本條的退款，請預約人來電 ${phone}，告知姓名、手機號碼、匯款後五碼及退款帳戶（銀行代碼與帳號），經本館核對後匯回該帳戶。`,
+  ] },
+  { title: '四、暢打規範', items: [
+    '4.1 暢打時段與規則：平日 13:00 至 17:00、假日 18:00 至 22:00，每段 4 小時；平日原則保留第 2、3 場，假日保留第 2、3、4 場。以程度 3 級以上球友為主，採 4 上 4 下、21 分制，打法比照球隊練球。滿 4 人開打，滿 9 人加開場地。球拍與羽球請自備。',
+    '4.2 預約優惠：暢打不使用本預約系統，請加入本館 LINE 社群預約，經球館確認後享預約價。未預約者可現場報名，依當日剩餘名額而定，並須至櫃檯登記；現場報名每人比預約價多新台幣 5 元。實際價格以官方公告為準。',
+    '4.3 程度安排：為維持比賽品質，現場得依球友程度調整分組，請球友互相尊重、配合安排。',
+    '4.4 暢打取消：暢打不適用第三章。如需取消，請最晚於暢打開始前 1 小時通知球館；需更改人數請提前告知。',
+    '4.5 學生價：須出示有註冊章的學生證或在學證明。',
+  ] },
+  { title: '五、場館使用規範', items: [
+    '5.1 用途限制：本館僅供羽球運動使用，外部教練可帶課；未經同意不得從事商業拍攝或其他用途。',
+    '5.2 禁止行為：館內禁止吸菸（含電子菸）、飲酒、賭博、吸食毒品及其他違法行為。違者本館得請其立即離場，所付費用不予退還，並依法處理。',
+    '5.3 穿著規定：請穿著羽球鞋或室內運動鞋入場，禁止穿著黑底鞋、外出鞋上場，以保護球場地墊。',
+    '5.4 飲食：館內可飲食，請保持場地整潔。',
+    '5.5 監視系統：為維護安全，館內公共區域設有監視錄影系統，影像僅用於安全維護、釐清事故及配合司法調查。衛浴與更衣區域不設置監視器，且禁止任何人於該區域攝影錄影。',
+    '5.6 衛浴使用：請保持衛浴整潔，勿於洗手台或淋浴區清洗衣物鞋襪。地面可能濕滑，請小心行走。',
+  ] },
+  { title: '六、器材與個人物品', items: [
+    '6.1 設備使用：球網、球柱、空調、燈光及公用設備請依說明使用，未經同意請勿搬動、調整或拆解。',
+    '6.2 毀損賠償：因故意或使用不當導致設備毀損，使用者應負擔實際修繕或重置費用。',
+    '6.3 個人物品：請妥善保管個人物品，貴重物品請隨身攜帶。除本館有故意或重大過失外，本館不負保管責任。',
+    '6.4 失物招領：遺失物品本館代為保管 30 天，逾期未領取將自行處理。',
+  ] },
+  { title: '七、運動安全', items: [
+    '7.1 自身健康：請依自身身體狀況運動。有心臟病、高血壓或其他不適合激烈運動之情形，請先諮詢醫師，身體不適時請立即停止運動。',
+    '7.2 運動傷害：羽球運動有一定受傷風險。使用者因自身動作、與其他球友碰撞或不當使用器材所致之傷害，應自行負責；但因本館設施維護不當，或本館有故意、過失所致者，本館依法負責。',
+    { text: '7.3 未成年人：', list: ['未滿 6 歲：須由家長全程陪同', '6 至 12 歲：建議由家長陪同；未陪同者，家長應自行負擔孩童安全監護責任', '12 歲以下孩童使用衛浴，須由家長陪同'] },
+  ] },
+  { title: '八、個人資料保護', items: [
+    '8.1 蒐集項目：本館蒐集預約人姓名、手機號碼、匯款帳號後五碼，以及預約與到場紀錄。',
+    '8.2 使用目的：僅用於預約管理、聯繫通知、退款處理、場館安全及活動訊息推播，不會提供給第三方，但依法令要求者除外。',
+    `8.3 當事人權利：預約人可來電 ${phone} 查詢、更正或要求刪除個人資料。`,
+    '8.4 行銷訊息：預約人可隨時來電取消接收活動訊息。',
+    '8.5 裝置記憶：預約系統會在您使用的裝置上記住上次填寫的姓名、手機號碼與匯款後五碼，方便下次帶入。使用公用或他人裝置預約者，請自行清除瀏覽器資料。',
+  ] },
+  { title: '九、條款修改與聯絡方式', items: [
+    '9.1 條款修改：本館得視營運需要修改本條款，修改內容將於生效前 7 天公告於預約系統與館內。涉及費用或改期規定之變更，不影響變更前已完成之預約。',
+    '9.2 活動規則：本館舉辦之優惠活動，以各活動公告內容為準。',
+    `9.3 聯絡我們：如有任何問題，歡迎來電 ${phone} 聯繫。地址：${SHOP_ADDRESS}。`,
+  ] },
+];
+
 // 資料庫欄位（底線命名）轉成畫面用的欄位
 const fromRow = (r) => ({
   id: r.id, date: r.date, times: r.times, court: r.court, name: r.name,
@@ -1187,6 +1252,8 @@ function App() {
   const [view, setView] = useState(!IS_ADMIN_PAGE ? 'booking' : OPENED_FROM_RESET_LINK ? 'reset-password' : 'admin-login'); // 'booking', 'done', 'schedule', 'lookup', 'admin-login', 'admin-panel', 'reset-password'
 
   const [step, setStep] = useState(1);
+  const [showTerms, setShowTerms] = useState(false);
+  const [agreedTerms, setAgreedTerms] = useState(false);
 
   // 記住上次填寫的姓名、電話與匯款後五碼，下次預約與查詢自動帶入（只存在這台裝置）
   const loadContact = () => {
@@ -1634,11 +1701,13 @@ function App() {
 
   const startBooking = () => {
     setBookingData(emptyBooking());
+    setAgreedTerms(false);
     setStep(1);
     setView('booking');
   };
 
   const handleSubmit = async () => {
+    if (!agreedTerms) { alert('請先勾選「我已閱讀並同意使用條款」'); return; }
     setSubmitting(true);
     // 網路太慢時最多等 30 秒，避免畫面一直停在「送出中」
     const timeout = new AbortController();
@@ -2201,7 +2270,39 @@ function App() {
         預約問題、改期或取消請來電：
         <a href={`tel:${shop.contactPhone.replace(/[^0-9+]/g, '')}`} className="text-yellow-400 font-bold underline underline-offset-2 whitespace-nowrap">{shop.contactPhone}</a>
       </p>
+      <p className="text-xs text-blue-400"><button type="button" onClick={() => setShowTerms(true)} className="underline underline-offset-2 hover:text-yellow-400">預約系統使用條款</button></p>
       <p className="text-xs text-blue-400">冠軍羽球館（國光店）· <a href={MAP_URL} target="_blank" rel="noopener" className="underline underline-offset-2 hover:text-yellow-400">{SHOP_ADDRESS}</a></p>
+      {showTerms && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3 sm:p-6 text-left" role="dialog" aria-modal="true" aria-labelledby="terms-title" onClick={() => setShowTerms(false)}>
+          <div className="bg-blue-950 border border-blue-700 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-5 py-4 border-b border-blue-800">
+              <div>
+                <h2 id="terms-title" className="text-lg font-bold text-yellow-400">冠軍羽球館（國光店）預約系統使用條款</h2>
+                <p className="text-xs text-blue-400 mt-0.5">版本日期：{TERMS_VERSION}</p>
+              </div>
+              <button type="button" onClick={() => setShowTerms(false)} aria-label="關閉" className="p-2 text-blue-300 hover:text-white"><i className="fas fa-xmark text-[20px]"></i></button>
+            </div>
+            <div className="overflow-y-auto custom-scrollbar px-5 py-4 space-y-5 text-sm text-blue-100 leading-relaxed">
+              <p>歡迎使用冠軍羽球館（國光店）預約系統（以下簡稱「本館」）。預約或進入場館前，請先閱讀以下條款。勾選「我已閱讀並同意」或完成預約，即表示您同意遵守本條款。</p>
+              {termsSections(shop.contactPhone).map(sec => (
+                <section key={sec.title} className="space-y-1.5">
+                  <h3 className="font-bold text-white text-base">{sec.title}</h3>
+                  {sec.items.map(item => typeof item === 'string' ? <p key={item}>{item}</p> : (
+                    <div key={item.text}>
+                      <p>{item.text}</p>
+                      <ul className="list-disc pl-6 space-y-0.5">{item.list.map(li => <li key={li}>{li}</li>)}</ul>
+                    </div>
+                  ))}
+                </section>
+              ))}
+              <p className="text-right text-blue-300">冠軍羽球館（國光店）</p>
+            </div>
+            <div className="px-5 py-3 border-t border-blue-800 flex justify-end">
+              <button type="button" onClick={() => setShowTerms(false)} className="px-6 py-2 rounded-xl bg-yellow-500 text-ink font-bold hover:bg-yellow-400">我知道了</button>
+            </div>
+          </div>
+        </div>
+      )}
     </footer>
   );
 
@@ -3750,6 +3851,13 @@ function App() {
                   <input id="transfer-code" type="text" inputMode="numeric" maxLength={5} placeholder="請輸入 5 位數字" value={bookingData.transferCode} onChange={e => setBookingData({ ...bookingData, transferCode: e.target.value.replace(/\D/g, '').slice(0, 5) })} className="w-full bg-blue-950 border-2 border-blue-700 rounded-xl p-3.5 text-xl text-white font-mono font-bold tracking-[0.5em] text-center focus:outline-none focus:border-yellow-400 transition-colors placeholder:text-base placeholder:tracking-normal placeholder:font-normal placeholder-blue-500" />
                   {bookingData.transferCode && !isValidTransferCode(bookingData.transferCode) && <p className="text-red-400 text-xs mt-1.5">請輸入完整 5 位數字</p>}
                 </div>
+                <div className="bg-blue-900/40 p-4 rounded-xl border border-blue-700/50 text-sm text-blue-100 space-y-2">
+                  <p className="text-xs text-blue-300 leading-relaxed">重點提醒：預約成立後訂金不退還，無法到場請在開場前 24 小時以前來電改期；未改期也未到場，訂金不退、不補時。完整內容請看使用條款。</p>
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input type="checkbox" checked={agreedTerms} onChange={e => setAgreedTerms(e.target.checked)} className="mt-0.5 w-5 h-5 accent-yellow-500 shrink-0" />
+                    <span>我已閱讀並同意<button type="button" onClick={() => setShowTerms(true)} className="text-yellow-400 font-bold underline underline-offset-2 mx-1">《預約系統使用條款》</button></span>
+                  </label>
+                </div>
               </div>
             </div>
           )}
@@ -3767,7 +3875,7 @@ function App() {
               下一步 <i className="fas fa-chevron-right text-[20px] ml-1"></i>
             </button>
           ) : (
-            <button onClick={handleSubmit} disabled={submitting || !bookingData.name.trim() || !isValidPhone(bookingData.phone) || !isValidTransferCode(bookingData.transferCode)} className="flex-1 ml-4 py-3 bg-yellow-500 text-ink font-bold rounded-xl text-lg hover:bg-yellow-400 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-yellow-500/30 flex items-center justify-center">
+            <button onClick={handleSubmit} disabled={submitting || !agreedTerms || !bookingData.name.trim() || !isValidPhone(bookingData.phone) || !isValidTransferCode(bookingData.transferCode)} className="flex-1 ml-4 py-3 bg-yellow-500 text-ink font-bold rounded-xl text-lg hover:bg-yellow-400 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-yellow-500/30 flex items-center justify-center">
               {submitting ? '送出中…' : '送出預約表單'} <i className="fas fa-paper-plane ml-2 text-[18px]"></i>
             </button>
           )}
